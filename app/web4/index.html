@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NR 地图种子编辑器</title>
+<!-- 内联 SVG 图标：避免浏览器去请求 /favicon.ico（后端没有这个路由，会 404） -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23121418'/%3E%3Cpath d='M8 2.5l5 5.5-5 5.5-5-5.5z' fill='none' stroke='%23d8b45a' stroke-width='1.5'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- ===== 顶栏 ===== -->
+  <header id="topbar">
+    <div class="brand" title="Nightreign 地图种子编辑器">
+      <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true">
+        <path d="M8 1.6 13.8 5v6L8 14.4 2.2 11V5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+        <circle cx="8" cy="8" r="2.1" fill="currentColor"/>
+      </svg>
+      <span>NR 种子</span>
+    </div>
+    <div class="openbox">
+      <input id="binPath" class="inp" type="text" spellcheck="false" autocomplete="off"
+             placeholder="regulation.bin 或它所在的文件夹">
+      <button id="btnOpen" class="btn" type="button">打开</button>
+    </div>
+    <button id="btnSave" class="btn primary" type="button" disabled>保存</button>
+    <button id="btnNames" class="btn" type="button">名称表</button>
+    <span class="grow"></span>
+    <div id="status">
+      <span id="stBin" class="mono muted"></span>
+      <span id="stSel" class="muted"></span>
+      <span id="stDirty" class="dirty" hidden>● 未保存</span>
+    </div>
+  </header>
+
+  <main id="main">
+
+    <!-- ===== 左栏：set 树 ===== -->
+    <aside id="left">
+      <div class="sec-h">
+        <select id="bossFilter" class="sel" title="按夜王筛选 set"></select>
+        <button id="btnNewSet" class="btn sm" type="button">＋ 新建 set</button>
+      </div>
+      <div id="tree" class="tree"></div>
+      <div class="leftfoot">
+        <button id="btnUndo" class="btn sm" type="button" disabled>↶ 撤销一步</button>
+        <span id="histInfo" class="muted"></span>
+      </div>
+    </aside>
+
+    <!-- ===== 中栏：地图 ===== -->
+    <section id="mid">
+      <div id="layerBar" class="layerbar" hidden>
+        <span class="muted">图层</span>
+        <button class="lay" type="button" data-layer="surface">上层 L0</button>
+        <button class="lay" type="button" data-layer="under">下层 B1</button>
+      </div>
+      <div id="mapWrap" class="mapwrap">
+        <div id="mapBox" class="mapbox">
+          <canvas id="map" width="1536" height="1536"></canvas>
+          <canvas id="hl" width="1536" height="1536"></canvas>
+          <div id="mapHint" class="maphint">打开 regulation.bin 开始</div>
+        </div>
+      </div>
+      <div id="picker" class="picker" hidden></div>
+      <div id="foot" class="foot"></div>
+    </section>
+
+    <!-- ===== 右栏：统一详情面板 ===== -->
+    <aside id="right">
+      <div id="rEmpty" class="empty">先打开 bin</div>
+
+      <div id="rSet" class="rsec" hidden>
+        <div id="setHead"></div>
+        <div id="setParams"></div>
+      </div>
+
+      <div id="rSeeds" class="rsec" hidden>
+        <div class="sec-h">
+          <span class="ttl">种子</span>
+          <input id="pidFilter" class="inp sm" type="text" spellcheck="false" placeholder="筛选 pid">
+          <span id="seedCount" class="muted mono"></span>
+        </div>
+        <div id="seedList" class="seedlist"></div>
+        <div id="setActions" class="actions"></div>
+      </div>
+
+      <div id="rTabs" class="tabs" hidden></div>
+      <div id="rBody" class="tabbody"></div>
+    </aside>
+  </main>
+</div>
+
+<!-- ===== toast ===== -->
+<div id="toasts" class="toasts"></div>
+
+<!-- ===== 通用弹窗 ===== -->
+<div id="modalMask" class="mask" hidden>
+  <div id="modalBox" class="modal" role="dialog" aria-modal="true">
+    <div class="modal-h">
+      <span id="modalTitle" class="modal-t"></span>
+      <button id="modalX" class="iconbtn" type="button" title="关闭（Esc）">✕</button>
+    </div>
+    <div id="modalBody" class="modal-b"></div>
+    <div id="modalFoot" class="modal-f"></div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

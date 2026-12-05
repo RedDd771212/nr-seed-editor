@@ -27,6 +27,9 @@
 
 不确认的话，先双击 **`检查环境.bat`**，它会逐项告诉你缺什么。
 
+> **桌面版（套壳）**：`python app\desktop.py` 可直接起一个原生窗口（需要 `python -m pip install pywebview`，
+> 走系统自带 WebView2），不需要开着浏览器。打包成单文件夹 exe 的步骤见 [docs/桌面版打包.md](docs/桌面版打包.md)。
+
 ---
 
 ## 二、开箱使用

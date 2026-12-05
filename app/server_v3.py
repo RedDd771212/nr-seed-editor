@@ -28,7 +28,7 @@ from app.core.patternset import (                             # noqa: E402
 from app.core.pswriter import Session, save_to_bin            # noqa: E402
 from app.core import render                                   # noqa: E402
 
-WEB = ROOT / 'app' / 'web3'
+WEB = ROOT / 'app' / 'web4'
 ASSETS = ROOT / 'assets'
 MAPS_FILE = ROOT / 'src' / 'data' / 'maps.json'
 NAMES_FILE = ROOT / 'src' / 'data' / 'tile_names.json'
@@ -88,6 +88,87 @@ def tile_variants(p, tile) -> list:
         mine = (custom.get(str(vid)) or '').strip()
         out.append({'v': vid, 'name': mine or auto, 'auto': auto,
                     'icon': icon, 'custom': bool(mine)})
+    return out
+
+
+def NEW_TILES() -> dict:
+    """名称表里手工登记的新建筑：{tile(str): {en, cn, attaches: [attachId...]}}。"""
+    return {k: v for k, v in TILE_NAMES().items()
+            if isinstance(v, dict) and v.get('new')}
+
+
+_SPREAD_CACHE = {'key': None, 'data': {}}
+
+
+def _new_tile_spread() -> dict:
+    """新建筑 → 它可出现的点位集合：{tile(str): [attachId...]}。
+
+    规则：名称表里给新建筑填的「预设 attach 点」= 归类种子，再按联通性（共享建筑）
+    传播到同类点位。官方建筑不参与这套，随机时各走各的。
+    图用 LRSBS 直接行 + ±2000 孪生合并，但只保留 LRSBS 里真实存在的点位，
+    避免合并出 4650 这类幽灵点位把范围撑大。
+    """
+    p: Project = STATE['project']
+    nt = NEW_TILES()
+    if not p or not nt:
+        return {}
+    try:
+        key = (str(p.bin_path), NAMES_FILE.stat().st_mtime)
+    except OSError:
+        key = (str(p.bin_path), None)
+    if _SPREAD_CACHE['key'] == key:
+        return _SPREAD_CACHE['data']
+
+    direct: dict[int, set] = {}
+    for r in (p.model.spots or []):
+        a, t = r.get('attachId'), r.get('smallBaseMapId')
+        try:
+            a, t = int(a), int(t)
+        except (TypeError, ValueError):
+            continue
+        if a > 0 and t > 0:
+            direct.setdefault(a, set()).add(t)
+    real = set(direct)
+    graph: dict[int, set] = {}
+    for a in real:
+        s = set(direct.get(a) or ())
+        for off in (-2000, 2000):
+            if (a + off) in real:
+                s |= direct.get(a + off) or set()
+        graph[a] = s
+    by_tile: dict[int, set] = {}
+    for a, ts in graph.items():
+        for t in ts:
+            by_tile.setdefault(t, set()).add(a)
+
+    out: dict[str, list] = {}
+    for k, info in nt.items():
+        try:
+            tile = int(k)
+        except (TypeError, ValueError):
+            continue
+        seeds = []
+        for x in (info.get('attaches') or []):
+            try:
+                a = int(x)
+            except (TypeError, ValueError):
+                continue
+            if a in real:
+                seeds.append(a)
+        if not seeds:
+            continue
+        seen = set(seeds)
+        queue = list(seeds)
+        while queue:
+            a = queue.pop()
+            for t in graph.get(a) or ():
+                for nb in by_tile.get(t) or ():
+                    if nb not in seen:
+                        seen.add(nb)
+                        queue.append(nb)
+        out[str(tile)] = sorted(seen)
+    _SPREAD_CACHE['key'] = key
+    _SPREAD_CACHE['data'] = out
     return out
 
 
@@ -199,13 +280,23 @@ def _random_pool() -> dict:
             tids |= set(at.get(int(a)) or set())
         tiles = []
         for t in sorted(int(x) for x in tids if x):
-            vrows = p.model.variation.get(t) or {}
-            vs = []
-            for slot in range(1, 11):
-                if vrows.get(f'variationValue_{slot}'):
-                    vs.append({'v': slot - 1,
-                               'name': p.attr_name(vrows.get(f'variationIconId_{slot}')) or '无属性'})
+            # 变体名走 tile_variants（名称表里手工填的优先），和右栏/名称表一致
+            vs = [{'v': x['v'], 'name': x['name']} for x in tile_variants(p, t)]
             tiles.append({'id': t, 'name': tile_label(t), 'variants': vs})
+        # 新建筑：名称表里手工登记的（随机表里带「新」标，权重可单独配）
+        for k in NEW_TILES():
+            try:
+                t = int(k)
+            except (TypeError, ValueError):
+                continue
+            if any(x['id'] == t for x in tiles):
+                continue
+            vs = [{'v': x['v'], 'name': x['name']} for x in tile_variants(p, t)]
+            try:
+                nm = tile_label(t) or p.model._define_name(t)
+            except Exception:  # noqa: BLE001
+                nm = tile_label(t)
+            tiles.append({'id': t, 'name': nm, 'variants': vs, 'new': True})
     except Exception:  # noqa: BLE001
         tiles = []
     return {'calibrated': calibrated, 'uncalibrated': uncal, 'playarea': areas,
@@ -277,6 +368,17 @@ def _refresh_groups():
         'lock_jail': bool(sel.get('lock_jail', True)),
     }
     _inject_combos()
+    # 新建筑：按「预设 attach 点 + 联通性传播」算好，注入成 attachId → set(tile)
+    spread = _new_tile_spread()
+    mt: dict[int, set] = {}
+    for ts, aids in spread.items():
+        try:
+            t = int(ts)
+        except (TypeError, ValueError):
+            continue
+        for a in aids:
+            mt.setdefault(int(a), set()).add(t)
+    m.new_tiles = mt
 
 
 def _reload_model():
@@ -424,6 +526,7 @@ def _tree() -> dict:
         return {'ok': False, 'error': '还没有打开 bin'}
     _refresh_groups()
     bosses = [{'id': b['id'], 'name': b['name']} for b in p.bosses() if b['id'] <= 9]
+    custom_ids = _custom_sets().get(_bin_key()) or {}
     sets = []
     for sid, st in sorted(m.sets.items()):
         combo = st.combo
@@ -436,7 +539,12 @@ def _tree() -> dict:
             'count': st.count, 'declared': st.declared_count,
             'weight': st.row.get('weight'), 'chaosW': st.row.get('chaosMatchWeight'),
             'range': m.pid_range(sid),
-            'status': 'custom' if st.name.startswith('[Custom]') else 'official',
+            # 自建 set 判定：默认命名「源名 (Custom)」/ 前缀 [Custom]；
+            # 用户起了自定义名（不带上述标记）时，回退到 custom_sets.json 里登记过的 sid
+            # （官方 set 名都以 "[组合]" 开头，所以只认非 [ 开头的）。
+            'status': ('custom' if (st.name.startswith('[Custom]') or st.name.endswith('(Custom)')
+                                    or (not st.name.startswith('[') and str(sid) in custom_ids))
+                       else 'official'),
             'patterns': [{'pid': pt.pid, 'spots': pt.spot_count,
                           'night': list(pt.boss_modifier)} for pt in st.patterns],
         })
@@ -515,8 +623,10 @@ def _plan(op: str, args: dict):
         raise ValueError('先打开 bin')
     _refresh_groups()
     if op == 'create_set':
+        nm = str(args.get('name') or '').strip() or None
         return m.plan_create_set(int(args['boss']), int(args['rare']),
-                                 fields=args.get('fields'), copy_pools=bool(args.get('copy_pools')))
+                                 name=nm, fields=args.get('fields'),
+                                 copy_pools=bool(args.get('copy_pools')))
     if op == 'insert_pattern':
         return m.plan_insert_pattern(int(args['set']), source_pid=args.get('source'),
                                      night=tuple(args['night']) if args.get('night') else None,
@@ -749,9 +859,31 @@ class Handler(BaseHTTPRequestHandler):
             aid = int(q.get('id', ['0'])[0])
             cand = p.attach_candidates(aid)
             tiles = cand.get('tiles') or []
-            cand['names'] = {str(t): tile_label(t) for t in tiles}
+            # 新建筑：点位落在「预设 attach 点 + 联通性传播」的集合里 → 加进候选
+            spread = _new_tile_spread()
+            twins = (aid, aid - 2000, aid + 2000)
+            for ts, aids in spread.items():
+                try:
+                    t = int(ts)
+                except (TypeError, ValueError):
+                    continue
+                if t in tiles or not any(a in aids for a in twins):
+                    continue
+                try:
+                    sv = p.spot_view(aid, t)
+                except Exception:  # noqa: BLE001
+                    sv = {}
+                tiles.append(t)
+                cand.setdefault('tileInfo', []).append({
+                    'tile': t, 'define': p._define_name(t), 'variation': True,
+                    'icon': sv.get('icon'), 'realName': sv.get('realName'),
+                    'attrIcon': sv.get('attrIcon'),
+                    'attrName': p.attr_name(sv.get('attrIcon')),
+                    'variants': p.tile_variants(t), 'new': True})
+            cand['tiles'] = tiles
+            cand['names'] = {str(t): tile_label(t) or p._define_name(t) for t in tiles}
             for it in (cand.get('tileInfo') or []):
-                it['name'] = tile_label(it.get('tile'))
+                it['name'] = tile_label(it.get('tile')) or p._define_name(it.get('tile'))
             return _json(self, {'ok': True, 'candidate': cand})
         if path == '/api3/names':
             p = STATE['project']
@@ -765,8 +897,18 @@ class Handler(BaseHTTPRequestHandler):
                     vs = tile_variants(p, int(t))
                     if vs:
                         variants[str(t)] = vs
+            # 名称表「添加建筑」下拉的候选：param 里全部 tile（带是否已在名称表里）
+            all_tiles = []
+            if p:
+                for t in sorted(int(x) for x in p.model.variation):
+                    try:
+                        nm = tile_label(t) or p.model._define_name(t)
+                    except Exception:  # noqa: BLE001
+                        nm = tile_label(t)
+                    all_tiles.append({'tile': t, 'name': nm,
+                                      'inNames': str(t) in tiles})
             return _json(self, {'ok': True, 'tiles': tiles, 'bosses': bosses,
-                                'variants': variants})
+                                'variants': variants, 'allTiles': all_tiles})
         if path == '/api3/random':
             return _json(self, {'ok': True, 'pool': _random_pool(), 'sel': _random_sel()})
         if path == '/api3/randomlog':
@@ -929,9 +1071,22 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8779
+    global WEB
+    port = 8779
+    args = sys.argv[1:]
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a.startswith('--web='):
+            WEB = Path(a.split('=', 1)[1]).resolve()
+        elif a == '--web' and i + 1 < len(args):
+            WEB = Path(args[i + 1]).resolve()
+            i += 1
+        elif a.isdigit():
+            port = int(a)
+        i += 1
     srv = ThreadingHTTPServer(('127.0.0.1', port), Handler)
-    print(f'http://127.0.0.1:{port}/')
+    print(f'http://127.0.0.1:{port}/  (web={WEB})')
     srv.serve_forever()
 
 

@@ -37,7 +37,9 @@ jobs:
           python -c "import sys; sys.path.insert(0, 'src'); from nrseed.paramdir import find_def_dir; print('paramdef ->', find_def_dir())"
 
       - name: 前端 JS 语法
-        run: node --check app/web3/app.js
+        run: |
+          node --check app/web3/app.js
+          node --check app/web4/app.js
 
       - name: 启动服务并请求首页
         run: python tools/smoke_server.py 8791

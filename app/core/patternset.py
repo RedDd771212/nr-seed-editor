@@ -263,6 +263,9 @@ class PatternModel:
         self.calib_points: list[int] = []
         # 随机表勾选的参与项（attach / playarea / night / tiles），空 = 全选
         self.random_sel: dict = {}
+        # 新建筑（名称表里手工登记的 tile）：attachId → set(tile)，
+        # 只含「这个点位有资格刷出的新建筑」。由 server 按「预设 attach 点 + 联通性传播」算好注入。
+        self.new_tiles: dict[int, set] = {}
         self.base_combos = self._load_base_combos()
         self.boss_names = self._load_boss_names()
         self._load()
@@ -811,12 +814,18 @@ class PatternModel:
             tile_w = {int(k): int(v) for k, v in (self.random_sel.get('tiles') or {}).items()
                       if int(v) > 0}
             if not tile_w:
-                # 没配置权重 → 默认「所有候选建筑权重 10」
+                # 没配置权重 → 默认「所有候选建筑权重 10」（官方候选 + 新建筑）
                 at = self._attach_tiles()
                 tids = set()
                 for a in (self.calib_points or []):
                     tids |= set(at.get(int(a)) or set())
+                for ts in (self.new_tiles or {}).values():
+                    tids |= set(ts)
                 tile_w = {int(t): 10 for t in tids}
+            # 名称表登记的新建筑：默认权重 10（用户可以在随机表里改）
+            for ts in (self.new_tiles or {}).values():
+                for t in ts:
+                    tile_w.setdefault(int(t), 10)
             var_w = self.random_sel.get('variants') or {}
             tiles_of = self._attach_tiles()
             # 监牢点位（候选全是 4650/4660/4670/4680）同一种子里不能刷同一个「建筑+变体」，
@@ -838,10 +847,11 @@ class PatternModel:
                     if sel_attach and aid not in sel_attach:
                         kept += 1
                         continue                  # 没勾 → 保持模板原样
-                    # 候选 = 该点位自己官方用过的（已含 ±2000 孪生），再按全局权重过滤。
-                    # 绝不能从「全部建筑」里抽 —— 否则野外 BOSS 点会长出建筑。
+                    # 候选 = 该点位自己官方用过的（已含 ±2000 孪生）+ 这个点位有资格的新建筑，
+                    # 再按全局权重过滤。绝不能从「全部建筑」里抽 —— 否则野外 BOSS 点会长出建筑。
                     own = set(int(t) for t in (tiles_of.get(aid) or ()))
-                    cand = [t for t in own if tile_w.get(t, 0) > 0]
+                    extra = set(int(t) for t in (self.new_tiles.get(aid) or ()))
+                    cand = [t for t in (own | extra) if tile_w.get(t, 0) > 0]
                     if not cand:
                         kept += 1                 # 这个点位没有可用建筑 → 保持模板
                         skipped += 1
