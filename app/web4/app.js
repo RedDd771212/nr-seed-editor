@@ -414,11 +414,12 @@ cv.addEventListener('mousemove', ev => {
     HOVER = c;
     cv.style.cursor = c ? 'pointer' : 'crosshair';
     drawOverlay();
+    renderFoot();
   }
 });
 
 cv.addEventListener('mouseleave', () => {
-  if (HOVER) { HOVER = null; drawOverlay(); }
+  if (HOVER) { HOVER = null; drawOverlay(); renderFoot(); }
   cv.style.cursor = 'crosshair';          // 移开后把鼠标形状也恢复掉
 });
 
@@ -482,7 +483,7 @@ function renderPicker() {
   const cells = PICK.tiles.map((t, i) => (
     `<button type="button" class="pk" data-i="${i}" title="${esc(t.label)}">`
     + (t.icon ? `<img src="/pin/${t.icon}.png" alt="">` : `<span class="noicon">${t.tile}</span>`)
-    + (t.attrIcon ? `<img class="attr" src="/pin/${t.attrIcon}.png" title="${esc(t.attrName || '')}" alt="">` : '')
+    + `<img class="attr" src="/pin/${t.attrIcon || 'none_attr'}.png" title="${esc(t.attrName || '无属性')}" alt="">`
     + (t.isNew ? '<span class="pk-new">新</span>' : '')
     + `<span class="pk-n">${esc(t.label)}</span></button>`
   )).join('');
@@ -556,9 +557,25 @@ $('layerBar').addEventListener('click', ev => {
   });
 });
 
+function spotDesc(v) {
+  const nm = v.tileName || v.realName || '（未命名）';
+  const vn = v.variantName || (v.variationId ? `变体 ${v.variationId}` : '无变体');
+  return `${v.tile} · ${nm} · ${vn}`;
+}
+
 function renderFoot() {
   const f = $('foot');
   if (!T || !T.ok) { f.textContent = '填 bin 路径 → 打开；改动都落在工作副本上，点「保存」才写回 bin。'; return; }
+  const c = HOVER;
+  if (c && c.kind === 'spot') { f.textContent = '地点：' + spotDesc(c.spot); return; }
+  if (c && c.kind === 'anchor') {
+    f.textContent = `空建筑位 attach ${c.anchor.attachId} · ${c.anchor.attachName || ''}`;
+    return;
+  }
+  if (SEL && SEL.kind === 'spot') {
+    const v = ((T.pidInfo && T.pidInfo.spotView) || []).find(x => x.row === SEL.row);
+    if (v) { f.textContent = '已选：' + spotDesc(v); return; }
+  }
   if (T.selPid == null) { f.textContent = '在左栏点一个 set，再在右栏「种子」列表里点一个 pid。'; return; }
   f.textContent = '点小圈 = 加地点 · 点大圈 = 定位到右栏那一行 · 双击大圈 = 换建筑 · 悬停 = 高亮';
 }
@@ -784,26 +801,35 @@ function tabSpots(info) {
   if (!views.length) return '<div class="empty sm">这个种子还没有地点。点地图上的小圈（建筑位）加一个。</div>';
   const rows = views.map(v => {
     const icon = v.icon ? `<img src="/pin/${v.icon}.png" alt="" loading="lazy">` : '';
-    const attr = v.attrIcon ? `<img class="attrmini" src="/pin/${v.attrIcon}.png" alt="" title="${esc(v.attrName || '')}">` : '';
-    const attrTxt = v.attrName ? `<span title="${esc(v.attrName)}">${esc(v.attrName)}</span>` : '';
+    // 无属性也显示图标：名称表同款兜底图
+    const attrIc = v.attrIcon || 'none_attr';
+    const attr = `<img class="attrmini" src="/pin/${attrIc}.png" alt="" title="${esc(v.attrName || '无属性')}">`
+      + (v.attrName ? `<span title="${esc(v.attrName)}">${esc(v.attrName)}</span>` : '');
     const w = v.world ? `${Math.round(v.world[0])}, ${Math.round(v.world[1])}` : '';
     const grp = grpOf(v.attachId);
     const grpTxt = grp ? ` <span class="grp" title="成组点：换建筑会连带同组地点">组:${esc(grp.name)}</span>` : '';
     const on = SEL && SEL.kind === 'spot' && SEL.row === v.row;
+    const vs = v.variants || [];
+    const cur = int(v.variationId);
+    let vopts = vs.map(x => `<option value="${x.v}"${x.v === cur ? ' selected' : ''}>${x.v} · ${esc(x.name)}</option>`).join('');
+    if (!vs.some(x => x.v === cur)) {
+      const tail = v.variantName ? ` · ${esc(v.variantName)}` : '';
+      vopts = `<option value="${cur}" selected>${cur}${tail}</option>` + vopts;
+    }
+    if (!vopts) vopts = `<option value="${cur}">${cur}</option>`;
     return `<tr data-row="${v.row}" class="${on ? 'on' : ''}">`
       + `<td class="ic">${icon}</td>`
       + `<td class="tile"><button type="button" class="link" data-tile="${v.row}" data-attach="${v.attachId}"`
       + ` title="点这里换建筑（attach ${v.attachId}）">${v.tile} · ${esc(v.tileName || v.realName || '')}</button>${grpTxt}</td>`
-      + `<td class="attr">${attr}${attrTxt}</td>`
-      + `<td><input class="inp xs num" type="number" min="0" max="9" data-var="${v.row}" value="${int(v.variationId)}"`
-      + ' title="变体编号 variationId（0 起），回车生效"></td>'
+      + `<td class="attr">${attr}</td>`
+      + `<td><select class="sel sm" data-var="${v.row}" title="这个地点的属性变体（名称表里改过名的会显示自定义名）">${vopts}</select></td>`
       + `<td class="w mono">${w}</td>`
       + `<td class="w"><button type="button" class="iconbtn danger" data-del="${v.row}" title="删掉这个地点">✕</button></td>`
       + '</tr>';
   }).join('');
   return '<div class="tblwrap"><table class="tbl spots"><thead><tr><th></th><th>建筑（点开换）</th><th>属性</th>'
     + '<th>变体</th><th>世界坐标</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
-    + '<div class="hint">变体框回车生效；点建筑名或双击地图上的大圈都能换建筑。</div>';
+    + '<div class="hint">变体下拉选完立即生效；点建筑名或双击地图上的大圈都能换建筑。</div>';
 }
 
 function areaDropdown(key, cur, label) {
@@ -1400,15 +1426,16 @@ function renderNames() {
   let html;
   if (isTile) {
     const keys = matchKeys(NM.tiles);
+    const noBin = !(T && T.ok);
     const rows = keys.map(k => {
       const v = NM.tiles[k] || {};
       const vs = NM.variants[k] || NM.variants[String(k)] || [];
       const vtxt = vs.length ? vs.map(x => (
         `<span class="vpair" title="variationId ${x.v}${x.auto ? ' · 自动识别：' + esc(x.auto) : ''}">`
-        + `<b>${x.v}</b>${x.icon ? `<img class="attrmini" src="/pin/${x.icon}.png" alt="">` : ''}`
+        + `<b>${x.v}</b>${x.icon ? `<img class="attrmini" src="/pin/${x.icon}.png" alt="">` : '<img class="attrmini" src="/pin/none_attr.png" alt="">'}`
         + `<input class="vmin" type="text" spellcheck="false" data-vk="${k}" data-v="${x.v}"`
         + ` value="${esc(x.custom ? x.name : '')}" placeholder="${esc(x.auto || '')}"></span>`
-      )).join('') : '<span class="muted">—</span>';
+      )).join('') : (noBin ? '<span class="muted">打开 bin 后显示</span>' : '<span class="muted">—</span>');
       const isNew = !!v.new;
       const att = isNew
         ? (v.attaches || []).map(a => `<span class="nm-att">${a}</span>`).join('') || '<span class="muted">—</span>'
@@ -1420,7 +1447,8 @@ function renderNames() {
         + `<td class="nm-attlist">${att}</td>`
         + `<td class="nm-x"><button type="button" class="iconbtn nmdel" data-nmdel="${k}" title="从名称表移除">✕</button></td></tr>`;
     }).join('');
-    html = '<div class="tblwrap" style="max-height:52vh"><table class="tbl nm">'
+    html = (noBin ? '<div class="nm-warn">未打开 bin：「属性变体」列需要打开 regulation.bin 后才能显示（其余名称来自本地文件）。</div>' : '')
+      + '<div class="tblwrap" style="max-height:52vh"><table class="tbl nm">'
       + '<colgroup><col style="width:76px"><col><col style="width:170px"><col style="width:290px">'
       + '<col style="width:170px"><col style="width:36px"></colgroup>'
       + '<thead><tr>'

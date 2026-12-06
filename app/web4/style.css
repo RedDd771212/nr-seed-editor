@@ -130,6 +130,7 @@ body.busy #topbar::after { opacity: 1; width: 100%; animation: sweep 1.1s linear
 
 .sel { cursor: pointer; padding-right: 4px; }
 .sel.sm { height: 26px; font-size: 12px; }
+.tbl.spots .sel { max-width: 104px; }
 .sel option { background: var(--panel-2); color: var(--text); }
 
 .iconbtn {
@@ -443,6 +444,11 @@ body.busy #topbar::after { opacity: 1; width: 100%; animation: sweep 1.1s linear
 .vmin::placeholder { color: #5d6675; }
 
 /* 名称表：添加新建筑（名称表 + 联通性传播的入口） */
+.nm-warn {
+  margin: 0 0 8px; padding: 7px 10px; font-size: 11.5px; line-height: 1.5;
+  color: #d8b45a; background: rgba(216, 180, 90, .08);
+  border: 1px solid rgba(216, 180, 90, .25); border-radius: 5px;
+}
 .nm-add {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px;
   padding: 10px; border: 1px solid var(--line); border-radius: 6px; background: #171a1f;

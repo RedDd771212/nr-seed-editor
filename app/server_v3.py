@@ -514,7 +514,11 @@ def _spot_payload(row) -> dict:
     tid = sp.get('tile')
     vid = int(row.get('variationId') or 0)
     if tid:
-        sp['variantName'] = next((x['name'] for x in tile_variants(p, tid) if x['v'] == vid), '')
+        vs = tile_variants(p, tid)
+        sp['variantName'] = next((x['name'] for x in vs if x['v'] == vid), '')
+        # 这个地点可选的变体列表（右栏下拉用：0 · 无属性 / 1 · 火焰…）
+        sp['variants'] = [{'v': x['v'], 'name': x['name'], 'icon': x['icon'],
+                           'auto': x['auto'], 'custom': x['custom']} for x in vs]
     return sp
 
 
@@ -601,7 +605,7 @@ def _tree() -> dict:
                        'mapIndex': r.get('mapIndex')} for r in keep],
             'spotView': [{**{k: sp.get(k) for k in ('attachId', 'tile', 'tileName', 'icon', 'attrIcon',
                                                     'attrName', 'variantName', 'realName', 'name',
-                                                    'attachName', 'world', 'px', 'py')},
+                                                    'attachName', 'world', 'px', 'py', 'variants')},
                           'row': int(keep[i]['_id']), 'mapIndex': keep[i].get('mapIndex'),
                           'variationId': keep[i].get('variationId')}
                          for i, sp in enumerate(spots)],
