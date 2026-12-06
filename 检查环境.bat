@@ -1,19 +1,24 @@
 @echo off
-chcp 65001 >nul
 cd /d "%~dp0"
-echo ===== çŽ¯å¢ƒæ£€æŸ¥ =====
+echo ===== »·¾³¼ì²é =====
 echo.
 
 where py >nul 2>nul
 if %errorlevel%==0 (echo [OK]  py  ^(py -3^)) else (
   where python >nul 2>nul
-  if %errorlevel%==0 (echo [OK]  python) else (echo [ç¼º]  Python 3.10+ â€”â€” è¯·å®‰è£…å¹¶å‹¾é€‰ Add to PATH)
+  if %errorlevel%==0 (echo [OK]  python) else (
+    if exist "%USERPROFILE%\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe" (
+      echo [OK]  Python  ^(dsh ÄÚÖÃÔËÐÐÊ±^)
+    ) else (
+      echo [È±]  Python 3.10+ ¡ª¡ª Çë°²×°²¢¹´Ñ¡ Add to PATH
+    )
+  )
 )
 echo.
 
 where dotnet >nul 2>nul
-if %errorlevel%==0 (echo [OK]  dotnet  ^(regtool è§£åŒ…/å°åŒ…è¦ç”¨^)) else (
-  echo [ç¼º]  .NET è¿è¡Œæ—¶ â€”â€” è¯·è£… .NET 6/8 Desktop Runtime
+if %errorlevel%==0 (echo [OK]  dotnet  ^(regtool ½â°ü/·â°üÒªÓÃ^)) else (
+  echo [È±]  .NET ÔËÐÐÊ± ¡ª¡ª Çë×° .NET 6/8 Desktop Runtime
 )
 echo.
 
@@ -24,15 +29,16 @@ if not defined PY if exist "%USERPROFILE%\.dsh\dsh-runtimes\dsh-primary-runtime\
 
 if defined PY (
   %PY% -c "import PIL, sys; print('[OK]  Pillow', PIL.__version__, ' / Python', sys.version.split()[0])" 2>nul
-  if errorlevel 1 echo [ç¼º]  Pillow â€”â€” è¯·è¿è¡Œ: %PY% -m pip install pillow
+  if errorlevel 1 echo [È±]  Pillow ¡ª¡ª ÇëÔËÐÐ: %PY% -m pip install pillow
+  %PY% -c "import webview; print('[OK]  pywebview')" 2>nul
+  if errorlevel 1 echo [È±]  pywebview ¡ª¡ª Ô´ÂëÔËÐÐ×ÀÃæ°æ²ÅÐèÒª: %PY% -m pip install pywebview
 )
-
 echo.
-echo æ£€æŸ¥éšåŒ…ä¾èµ–ï¼š
-if exist "vendor\regtool\regtool.dll" (echo [OK]  vendor\regtool\regtool.dll) else (echo [ç¼º]  vendor\regtool\regtool.dll)
-if exist "vendor\NRDefs\MapPatternSet.xml" (echo [OK]  vendor\NRDefs\) else (echo [ç¼º]  vendor\NRDefs\)
-if exist "assets\map\limveld.png" (echo [OK]  assets\map\) else (echo [ç¼º]  assets\map\)
-if exist "assets\icon\pin\42009.png" (echo [OK]  assets\icon\pin\) else (echo [ç¼º]  assets\icon\pin\)
+echo ¼ì²éËæ°üÒÀÀµ£º
+if exist "vendor\regtool\regtool.dll" (echo [OK]  vendor\regtool\regtool.dll) else (echo [È±]  vendor\regtool\regtool.dll)
+if exist "vendor\NRDefs\MapPatternSet.xml" (echo [OK]  vendor\NRDefs\) else (echo [È±]  vendor\NRDefs\)
+if exist "assets\map\limveld.png" (echo [OK]  assets\map\) else (echo [È±]  assets\map\)
+if exist "assets\icon\pin\42009.png" (echo [OK]  assets\icon\pin\) else (echo [È±]  assets\icon\pin\)
 echo.
-echo æ£€æŸ¥å®ŒæŒ‰ä»»æ„é”®å…³é—­
+echo ¼ì²éÍê°´ÈÎÒâ¼ü¹Ø±Õ
 pause >nul

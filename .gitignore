@@ -36,3 +36,6 @@ desktop.ini
 *.log
 *.tmp
 _bgm_loud_backup.mp4
+
+# ---------- PyInstaller ----------
+build/

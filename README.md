@@ -18,28 +18,40 @@
 
 ## 一、运行要求
 
+**桌面版（推荐，双击 exe 即用）**
+
 | 需要 | 说明 |
 |---|---|
 | Windows 10/11 | — |
 | **.NET 运行时 6 或 8** | 解包/封包 `regulation.bin` 用的 regtool 需要它（一般装过游戏/开发环境的机器都有） |
+| WebView2 运行时 | Windows 10/11 基本自带；没有就装 Microsoft Edge WebView2 Runtime |
+
+**源码运行（开发者）** 额外需要：
+
+| 需要 | 说明 |
+|---|---|
 | **Python 3.10+** | 安装时勾选 “Add Python to PATH” |
 | **Pillow** | 生成地图预览用：`python -m pip install pillow` |
+| **pywebview** | 桌面窗口用：`python -m pip install pywebview` |
 
-不确认的话，先双击 **`检查环境.bat`**，它会逐项告诉你缺什么。
-
-> **桌面版（套壳）**：`python app\desktop.py` 可直接起一个原生窗口（需要 `python -m pip install pywebview`，
-> 走系统自带 WebView2），不需要开着浏览器。打包成单文件夹 exe 的步骤见 [docs/桌面版打包.md](docs/桌面版打包.md)。
+不确认环境的话，双击 **`检查环境.bat`**，它会逐项告诉你缺什么。
+打包成单文件夹 exe 的步骤见 [docs/桌面版打包.md](docs/桌面版打包.md)。
 
 ---
 
 ## 二、开箱使用
 
-1. 双击 **`检查环境.bat`** —— 全 OK 再往下
-2. 双击 **`启动.bat`** —— 浏览器会自动打开 http://127.0.0.1:8779/
-3. 顶栏填 `regulation.bin` 的路径（也可以直接填它所在的文件夹）→ 点「打开」
-4. 改完点右上角「保存」——**只有点保存才会写 bin**
+**桌面版**
 
-关掉服务：双击 **`停止.bat`**（只结束 8779 端口上的进程）。
+1. 双击 `dist\NRSeedEditor\NRSeedEditor.exe`（发布包解压后同理）
+2. 顶栏填 `regulation.bin` 的路径（也可以直接填它所在的文件夹）→ 点「打开」
+3. 改完点右上角「保存」——**只有点保存才会写 bin**
+4. 关窗口即退出，没有后台服务残留
+
+**源码运行**
+
+1. 双击 **`检查环境.bat`** —— 全 OK 再往下
+2. 命令行运行 `python app\desktop.py`，弹出桌面窗口
 
 ---
 
@@ -116,10 +128,13 @@
 ## 六、目录
 
 ```
-启动.bat / 停止.bat / 检查环境.bat
+检查环境.bat
+NRSeedEditor.spec   PyInstaller 打包配置
 app\
-  server_v3.py      当前界面用的后端（127.0.0.1:8779）
-  web3\             三栏界面（html/js/css）
+  server_v3.py      HTTP 后端（127.0.0.1:8779）
+  desktop.py        桌面版入口（pywebview 套壳）
+  web4\             三栏界面（默认，html/js/css）
+  web3\             旧三栏界面（--web 可切回）
   core\
     project.py      打开 bin、解包、模型
     patternset.py   set/pattern 模型 + dry-run 规划 + 校验
@@ -163,7 +178,7 @@ work\               运行时中间产物（可随时清空）
 |---|---|---|
 | `assets/map/*.png` | 5 张地形底图，共 21 MB，由游戏里的 256×256 图块拼成 | 跑 `tools/stitch_tiles.py` |
 | `assets/icon/` | 430 张地图图标 / pin，共 21 MB，从游戏 UI 图集里切出 | 跑 `tools/cut_pin_all.py`、`tools/cut_menuicon42.py` |
-| `work/` | 解包中间产物、快照、截图（本机 1.7 GB） | 不用管，第一次打开 bin 自动生成，可随时清空 |
+| `work/` | 解包中间产物、快照、截图（平时很小，只留配置与视频） | 不用管，第一次打开 bin 自动生成，可随时清空 |
 | `tools/*/oo2core_9_win64.dll` | Oodle 解压库（Radiant 专有二进制），`tools/fsx`、`tools/menuextract` 要用 | 从游戏目录或本机工具里复制一份放回去 |
 | `dist/*.zip`、介绍视频 | 发布包 / 宣传片，只在本机保留 | — |
 
@@ -191,4 +206,4 @@ work\               运行时中间产物（可随时清空）
 
 ---
 
-版本：v3.0（2026-11-15）
+版本：v3.2（2026-12-06）
