@@ -5,7 +5,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / 'dist' / 'NR地图种子编辑器_v3.2_20261206.zip'
+OUT = ROOT / 'dist' / 'NR地图种子编辑器_v3.2.1_源码_20261206.zip'
 EXCLUDE_DIRS = {'work', 'dist', '__pycache__', '.git'}
 EXCLUDE_SUFFIX = {'.pyc', '.mp4'}   # 视频走 Releases，不进发布包
 
