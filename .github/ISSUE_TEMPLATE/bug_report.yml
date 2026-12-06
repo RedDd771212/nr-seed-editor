@@ -41,7 +41,7 @@ body:
     attributes:
       label: 复现步骤
       placeholder: |
-        1. 双击 启动.bat
+        1. 打开 NRSeedEditor.exe（或源码运行 python app\desktop.py）
         2. 顶栏填 ...\regulation.bin → 打开
         3. 选 set 1096 → pid 1201
         4. 点地图上 ... 位置

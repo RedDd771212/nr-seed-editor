@@ -5,7 +5,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / 'dist' / 'NR地图种子编辑器_v3.1_20261116.zip'
+OUT = ROOT / 'dist' / 'NR地图种子编辑器_v3.2_20261206.zip'
 EXCLUDE_DIRS = {'work', 'dist', '__pycache__', '.git'}
 EXCLUDE_SUFFIX = {'.pyc', '.mp4'}   # 视频走 Releases，不进发布包
 
@@ -34,10 +34,12 @@ print(f'{OUT.name}: {len(files)} files, {OUT.stat().st_size / 1024 / 1024:.1f} M
 with zipfile.ZipFile(OUT) as z:
     names = z.namelist()
     print('前 5 个条目:', names[:5])
-    bat = next(n for n in names if n.endswith('启动.bat'))
+    bat = next(n for n in names if n.endswith('检查环境.bat'))
     data = z.read(bat)
     print(bat, len(data), 'bytes, CRLF=', b'\r\n' in data)
-    for need in ('app/server_v3.py', 'vendor/regtool/regtool.dll',
+    for need in ('检查环境.bat', 'app/server_v3.py', 'app/desktop.py',
+                 'app/web4/index.html', 'app/web4/app.js',
+                 'vendor/regtool/regtool.dll',
                  'vendor/NRDefs/MapPatternSet.xml', 'src/vendor/paramtool.py',
                  'assets/map/limveld.png', 'README.md'):
         full = 'NR地图种子编辑器/' + need
