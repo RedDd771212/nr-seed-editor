@@ -150,10 +150,25 @@ LotBaseMapPatternFlag（规则）──决定──► LotResultMapPatternFlag�
 
 ---
 
-## 7. 下一步（功能设计，待定档）
+## 7. 下一步：先找线索（不急着写编辑功能）
+
+**注意：下一阶段是「找线索」，不是「写 flag 编辑」。** 下面几条没查清楚之前，做出来的"改 flag"很可能无效（事件触发条件没吃透）：
+
+1. **灵庙（Walking Mausoleum）**
+   - 现状：147 → tile 2140、1109 → tile 2080、1093/1114 → tile 2050；三个种子的 flag 组合各不相同，没有单一 flag。
+   - 待查：2000 段 14 个「事件槽」tile 与 14 个事件（网站列表：Old Gaol / Gnoster Plague / Fellomen / Augur / Libra / Night Horde / Meteor Strike / Extra Boss / Walking Mausoleum / Frenzy Tower / Sorcerers Rise / Caligo / Gladius / Balancers）的对应关系。
+   - 方法：把网站各事件的种子列表（147、1109 等）× 我方「tile → 种子」分布交叉，看灵庙是否总落在某个/某几个 tile 上。
+2. **1101/1102、1105/1106、1104**：每种子一行的修饰符代表什么（地形？算法档？宝箱相关？）。
+3. **8008 vs 4000=12002/12003**：和灵庙/宝箱的关系，需要更多灵庙种子样本对照。
+4. **common.emevd 完整上下文**：7705/7725/8007 谁 Listener 谁 Set、依赖哪些前置 flag。
+5. **2000 段 14 个 tile**：每个的 attach 点、tile id，以及「种子没有这个槽」的判定方式。
+
+线索查清之后，再谈编辑功能；功能设计三档（A 逐行编辑 / B 语义开关 / C 实验器）仅作备选，见 §8。
+
+## 8. 备选：功能设计三档（等线索清楚后再定）
 
 - **A 档**：种子详情加「Flag」页签，逐行展示/编辑 `LotResultMapPatternFlag`，保存写回，带撤销。
 - **B 档**：语义化事件开关（第一夜/第二夜入侵、宝箱 A–H 等），底层自动增删成对行。
 - **C 档**：种子 flag 实验器（复制种子 → 改 flag → 导出测试 bin）。
 
-待用户决定：目标事件（灵庙？宝箱？入侵？）、先做 A 还是 B。
+待线索清楚 + 用户拍板：目标事件（灵庙？宝箱？入侵？）、先做 A 还是 B。
