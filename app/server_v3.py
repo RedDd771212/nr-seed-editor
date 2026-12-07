@@ -33,9 +33,12 @@ ASSETS = ROOT / 'assets'
 MAPS_FILE = ROOT / 'src' / 'data' / 'maps.json'
 NAMES_FILE = ROOT / 'src' / 'data' / 'tile_names.json'
 NIGHT_FILE = ROOT / 'src' / 'data' / 'night_boss_names.json'
+ATTACH_TILES_FILE = ROOT / 'src' / 'data' / 'attach_tiles.json'
+ATTACH_OVR_FILE = ROOT / 'src' / 'data' / 'attach_overrides.json'
 _MAPS_CACHE = {'mtime': None, 'data': {}}
 _NAMES_CACHE = {'mtime': None, 'data': {}}
 _NIGHT_CACHE = {'mtime': None, 'data': {}}
+_AT_CACHE = {'mtime': None, 'data': {}}
 
 
 def _json_file(path: Path, cache: dict, key: str) -> dict:
@@ -60,6 +63,186 @@ def TILE_NAMES() -> dict:
 def NIGHT_NAMES() -> dict:
     """夜晚 BOSS 名称表（playarea 的 bossId → {en, cn}）。"""
     return _json_file(NIGHT_FILE, _NIGHT_CACHE, 'bosses')
+
+
+def attach_tiles_extra() -> dict:
+    """点位额外候选：{attachId(int): [tile...]}。只存用户手加的增量，官方候选实时算。"""
+    raw = _json_file(ATTACH_TILES_FILE, _AT_CACHE, 'attachTiles')
+    out = {}
+    for k, v in (raw or {}).items():
+        try:
+            aid = int(k)
+        except (TypeError, ValueError):
+            continue
+        tiles = []
+        for t in (v or []):
+            try:
+                tiles.append(int(t))
+            except (TypeError, ValueError):
+                pass
+        if tiles:
+            out[aid] = sorted(set(tiles))
+    return out
+
+
+
+def attach_extra_of(aid: int) -> list:
+    """某个点位的额外候选建筑。"""
+    return list(attach_tiles_extra().get(int(aid), []))
+
+
+def attach_is_calibrated(p, aid: int) -> bool:
+    """是否校准过：在任一地形的 attachPool 里，或有坐标修正（overrides）。"""
+    if not p:
+        return False
+    if int(aid) in (p.attach_overrides() or {}):
+        return True
+    for prof in (p.map_profiles() or {}).values():
+        if not isinstance(prof, dict):
+            continue
+        pool = prof.get('attachPool') or []
+        if int(aid) in {int(x) for x in pool}:
+            return True
+        ovs = prof.get('overrides') or {}
+        if str(aid) in {str(k) for k in ovs}:
+            return True
+    return False
+
+
+def _save_attach_override(aid: int, world=None, name=None, orig=None, reset: bool = False) -> None:
+    """写 src/data/attach_overrides.json：world 覆盖显示坐标；reset 删掉这个点的覆盖。
+    只影响显示/摆点，不写回 bin（与旧校准器产物同格式，orig 记录官方坐标）。"""
+    data = {}
+    if ATTACH_OVR_FILE.exists():
+        try:
+            data = json.loads(ATTACH_OVR_FILE.read_text(encoding='utf-8'))
+        except Exception:  # noqa: BLE001
+            data = {}
+    data.setdefault('source', '编辑器「点位 → 校准」')
+    data.setdefault('note', 'world 是画布上的世界坐标，只影响显示与摆点，不写回 bin')
+    pts = data.setdefault('points', {})
+    key = str(int(aid))
+    if reset:
+        pts.pop(key, None)
+    else:
+        old = pts.get(key) or {}
+        row = {'world': [round(float(world[0]), 3), round(float(world[1]), 3)]}
+        o = old.get('orig') if orig is None else orig
+        if o:
+            row['orig'] = [round(float(o[0]), 3), round(float(o[1]), 3)]
+        nm = old.get('name') if name is None else str(name)
+        if nm:
+            row['name'] = nm
+        pts[key] = row
+    ATTACH_OVR_FILE.write_text(
+        json.dumps(data, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
+
+
+def _attach_list_payload(p: Project) -> dict:
+    """点位表数据：全部 AttachPoint + 校准状态 + 官方/额外/新建筑候选。"""
+    overrides = p.attach_overrides() or {}
+    calibrated = set()
+    for prof in (p.map_profiles() or {}).values():
+        if not isinstance(prof, dict):
+            continue
+        for x in (prof.get('attachPool') or ()):
+            try:
+                calibrated.add(int(x))
+            except (TypeError, ValueError):
+                pass
+        for k in (prof.get('overrides') or {}):
+            try:
+                calibrated.add(int(k))
+            except (TypeError, ValueError):
+                pass
+    calibrated |= {int(k) for k in overrides}
+
+    extra = attach_tiles_extra()
+    spread = _new_tile_spread()
+    official = p.official_tiles()
+
+    def label(t):
+        return tile_label(t) or p._define_name(t) or str(t)
+
+    def new_of(aid):
+        out = []
+        for ts, aids in spread.items():
+            try:
+                t = int(ts)
+            except (TypeError, ValueError):
+                continue
+            if t in (official.get(aid) or ()) or t in (extra.get(aid) or ()):
+                continue
+            if aid in aids or aid - 2000 in aids or aid + 2000 in aids:
+                out.append(t)
+        return sorted(out)
+
+    points = []
+    param_ids = set()
+    for aid, ap in p.model.attach.items():
+        aid = int(aid)
+        gx, gz = ap.get('gridXNo'), ap.get('gridZNo')
+        if gx is None or gz is None:
+            continue
+        orig = [gx * 256 + 128 + (ap.get('posX') or 0),
+                gz * 256 + 128 + (ap.get('posZ') or 0)]
+        ov = overrides.get(aid)
+        world = list(ov) if ov else orig
+        off = sorted(t for t in (official.get(aid) or ()) if p.model.variation.get(t))
+        ex = [t for t in (extra.get(aid) or []) if p.model.variation.get(t)]
+        new = [t for t in new_of(aid) if t not in off and t not in ex]
+        points.append({
+            'id': aid,
+            'name': (ap.get('_name') or '').strip(),
+            'grid': [gx, gz],
+            'world': [round(world[0], 1), round(world[1], 1)],
+            'orig': [round(orig[0], 1), round(orig[1], 1)],
+            'size': p.model.attach_size(ap.get('_name') or ''),
+            'calibrated': aid in overrides,
+            'isNew': False,
+            'official': [{'tile': t, 'name': label(t)} for t in off],
+            'extra': [{'tile': t, 'name': label(t)} for t in ex],
+            'new': [{'tile': t, 'name': label(t)} for t in new],
+        })
+        param_ids.add(aid)
+    for aid, ov in overrides.items():
+        aid = int(aid)
+        if aid in param_ids or not ov:
+            continue
+        points.append({
+            'id': aid, 'name': '', 'grid': [0, 0],
+            'world': [round(ov[0], 1), round(ov[1], 1)],
+            'orig': None, 'size': None,
+            'calibrated': True, 'isNew': True,
+            'official': [], 'extra': [], 'new': [],
+        })
+    points.sort(key=lambda x: x['id'])
+    groups = {}
+    try:
+        for mp in (MAPS() or {}).values():
+            for rep, g in ((mp or {}).get('groups') or {}).items():
+                if not isinstance(g, dict):
+                    continue
+                mem = []
+                for x in (g.get('members') or ()):
+                    try:
+                        mem.append(int(x))
+                    except (TypeError, ValueError):
+                        pass
+                if mem:
+                    groups[str(rep)] = {
+                        'rep': int(g.get('rep') or rep),
+                        'name': str(g.get('name') or ''),
+                        'members': mem,
+                    }
+    except Exception:  # noqa: BLE001
+        groups = {}
+    return {
+        'count': len(points),
+        'points': points,
+        'tiles': [{'tile': t, 'name': label(t)} for t in sorted(int(x) for x in p.model.variation)],
+        'groups': groups,
+    }
 
 
 def tile_label(t) -> str:
@@ -820,7 +1003,18 @@ def _map_png() -> bytes:
         bgname = prof['bgUnder']
     bg = ASSETS / 'map' / bgname
     allowed = {a['attachId'] for a in p.attach_points(terrain)}
-    return render.png_bytes([], spots, rev=str(STATE['rev']), bg=bg, allowed=allowed, rings=False)
+    return render.png_bytes([], spots, rev=str(STATE['rev']), bg=bg, allowed=allowed, rings=False, labels=False)
+
+
+def _basemap_png(terrain: str | None = None) -> bytes:
+    """干净底图：不带任何建筑图标（点位校准器用）。terrain 缺省 = 当前选中 set 的地形。"""
+    tid = terrain or _terrain_id(STATE['sel_set'])
+    prof = MAPS().get(tid) or {}
+    path = ASSETS / 'map' / (prof.get('bg') or 'limveld.png')
+    try:
+        return path.read_bytes()
+    except OSError:
+        return b''
 
 
 # ---------------------------------------------------------------- HTTP
@@ -858,6 +1052,17 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return None
+        if path == '/api3/basemap':
+            data = _basemap_png((q.get('terrain') or [None])[0])
+            if not data:
+                return _json(self, {'error': 'no basemap'}, 404)
+            self.send_response(200)
+            self.send_header('Content-Type', 'image/png')
+            self.send_header('Cache-Control', 'max-age=600')
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return None
         if path == '/api3/attach':
             p = STATE['project']
             aid = int(q.get('id', ['0'])[0])
@@ -884,11 +1089,31 @@ class Handler(BaseHTTPRequestHandler):
                     'attrIcon': sv.get('attrIcon'),
                     'attrName': p.attr_name(sv.get('attrIcon')),
                     'variants': p.tile_variants(t), 'new': True})
+            # 额外候选：点位表里给这个点手加的建筑
+            for t in attach_extra_of(aid):
+                if t in tiles or not p.model.variation.get(t):
+                    continue
+                try:
+                    sv = p.spot_view(aid, t)
+                except Exception:  # noqa: BLE001
+                    sv = {}
+                tiles.append(t)
+                cand.setdefault('tileInfo', []).append({
+                    'tile': t, 'define': p._define_name(t), 'variation': True,
+                    'icon': sv.get('icon'), 'realName': sv.get('realName'),
+                    'attrIcon': sv.get('attrIcon'),
+                    'attrName': p.attr_name(sv.get('attrIcon')),
+                    'variants': p.tile_variants(t), 'extra': True})
             cand['tiles'] = tiles
             cand['names'] = {str(t): tile_label(t) or p._define_name(t) for t in tiles}
             for it in (cand.get('tileInfo') or []):
                 it['name'] = tile_label(it.get('tile')) or p._define_name(it.get('tile'))
             return _json(self, {'ok': True, 'candidate': cand})
+        if path == '/api3/attachlist':
+            p = STATE['project']
+            if not p:
+                return _json(self, {'ok': False, 'error': '还没有打开 bin'})
+            return _json(self, {'ok': True, **_attach_list_payload(p)})
         if path == '/api3/names':
             p = STATE['project']
             tiles = TILE_NAMES()
@@ -989,6 +1214,61 @@ class Handler(BaseHTTPRequestHandler):
                         _NIGHT_CACHE['mtime'] = None
                     return _json(self, {'ok': True, 'count': len(tiles),
                                         'bossCount': len(bosses or {})})
+                if self.path == '/api3/attach_tiles':
+                    raw = body.get('extra') or {}
+                    out = {}
+                    for k, v in raw.items():
+                        try:
+                            aid = int(k)
+                        except (TypeError, ValueError):
+                            continue
+                        tiles = []
+                        for t in (v or []):
+                            try:
+                                tiles.append(int(t))
+                            except (TypeError, ValueError):
+                                pass
+                        if tiles:
+                            out[str(aid)] = sorted(set(tiles))
+                    data = {
+                        '_note': '点位额外候选建筑（attachId → tile 列表）。只存手加的增量，'
+                                 '官方候选仍从 LotResultSmallBaseAndSpot 实时算；'
+                                 '编辑器的「名称表 → 点位」会改这个文件。',
+                        'attachTiles': out,
+                    }
+                    ATTACH_TILES_FILE.write_text(
+                        json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
+                    _AT_CACHE['mtime'] = None
+                    return _json(self, {'ok': True, 'count': len(out)})
+                if self.path == '/api3/attach_calib':
+                    p = STATE['project']
+                    if not p:
+                        return _json(self, {'ok': False, 'error': '还没有打开 bin'})
+                    try:
+                        aid = int(body.get('id') or 0)
+                    except (TypeError, ValueError):
+                        aid = 0
+                    if not aid:
+                        return _json(self, {'ok': False, 'error': '缺少点位编号'})
+                    if body.get('reset'):
+                        _save_attach_override(aid, reset=True)
+                        msg = '已还原为官方坐标'
+                    else:
+                        w = body.get('world') or []
+                        try:
+                            world = [float(w[0]), float(w[1])]
+                        except (TypeError, ValueError, IndexError):
+                            return _json(self, {'ok': False, 'error': 'world 需要 [x, z]'})
+                        ap = (p.model.attach or {}).get(aid) or {}
+                        gx, gz = ap.get('gridXNo'), ap.get('gridZNo')
+                        orig = None
+                        if gx is not None and gz is not None:
+                            orig = [gx * 256 + 128 + (ap.get('posX') or 0),
+                                    gz * 256 + 128 + (ap.get('posZ') or 0)]
+                        _save_attach_override(aid, world=world, name=body.get('name'), orig=orig)
+                        msg = '已保存点位校准'
+                    STATE['rev'] = STATE.get('rev', 0) + 1
+                    return _json(self, {'ok': True, 'message': msg, 'tree': _tree()})
                 if self.path == '/api3/layer':
                     lay = str(body.get('layer') or 'surface')
                     if lay not in ('surface', 'under'):

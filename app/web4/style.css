@@ -410,7 +410,7 @@ body.busy #topbar::after { opacity: 1; width: 100%; animation: sweep 1.1s linear
 .modal.wide { width: min(1080px, 96vw); }
 .modal-h { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
 .modal-t { flex: 1 1 auto; font-size: 15px; font-weight: 600; }
-.modal-b { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 12px; }
+.modal-b { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 12px; position: relative; }
 .modal-f { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }
 .modal-f .grow { flex: 1 1 auto; }
 .modal-msg { font-size: 13px; line-height: 1.6; white-space: pre-line; }
@@ -474,6 +474,67 @@ body.busy #topbar::after { opacity: 1; width: 100%; animation: sweep 1.1s linear
   position: absolute; top: 3px; right: 3px; padding: 0 4px; height: 15px; line-height: 15px;
   border-radius: 3px; font-size: 10px; color: #9fd08a; background: #232b20; border: 1px solid #4d6a3e;
 }
+
+/* 名称表：点位页 */
+.nm-warn.info { color: var(--muted); background: rgba(90, 140, 200, .06); border-color: rgba(90, 140, 200, .22); }
+.badge.cal { background: #24303a; color: #8fc6e8; border-color: #3d5a6a; margin-right: 4px; }
+.tbl.nm.pt td { white-space: nowrap; }
+.tbl.nm.pt td.atlist { white-space: normal; overflow: visible; text-overflow: clip; }
+.tbl.nm.pt tr.onsel td { background: rgba(216, 180, 90, .10); }
+.at-chip {
+  display: inline-block; margin: 0 4px 2px 0; padding: 0 5px; height: 18px; line-height: 18px;
+  border: 1px solid var(--line); border-radius: 3px; font-size: 11px; color: var(--muted); background: var(--panel-2);
+}
+.at-chip.isnew { border-color: #4d6a3e; color: #9fd08a; background: #232b20; }
+.at-chip.me { border-color: var(--accent); color: #f0dca0; background: #3a3120; }
+.at-x {
+  width: 14px; height: 16px; margin-left: 3px; padding: 0; border: 0; border-radius: 2px;
+  background: transparent; color: #f39a9e; cursor: pointer; font-size: 10px; line-height: 1;
+}
+.at-x:hover { background: #4a2528; }
+.iconbtn.atadd { width: 22px; height: 22px; font-size: 12px; margin-left: 4px; }
+.iconbtn.atadd:hover { color: #f0dca0; border-color: var(--accent); }
+.nm-att-add {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px;
+  padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: #171a1f;
+}
+.nm-att-add .inp { flex: 0 0 220px; }
+.pk-extra {
+  position: absolute; top: 3px; left: 3px; padding: 0 4px; height: 15px; line-height: 15px;
+  border-radius: 3px; font-size: 10px; color: #f0dca0; background: #3a3120; border: 1px solid var(--accent);
+}
+
+/* 点位表：大空洞组点折叠行 */
+.grprow td { background: rgba(216, 180, 90, .06); color: #f0dca0; }
+.grprow .btn.sm { height: 20px; padding: 0 8px; font-size: 11px; }
+
+/* 点位校准弹窗（独立全屏层，盖在名称表之上） */
+.calib-layer {
+  position: fixed; inset: 0; z-index: 300;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(6, 8, 10, .87); padding: 8px;
+}
+.calib-win {
+  width: min(98vw, 1180px); height: calc(100vh - 16px);
+  display: flex; flex-direction: column; gap: 10px;
+  background: #14171b; border: 1px solid var(--line); border-radius: 10px;
+  padding: 14px 16px; overflow: hidden;
+}
+.calib-head { display: flex; align-items: baseline; gap: 10px; font-size: 13px; }
+.calib-head .muted { font-size: 11.5px; }
+.calib-head .grow { flex: 1 1 auto; }
+.calib-head .calib-terr { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); flex: 0 0 auto; }
+.calib-head .calib-terr .sel { height: 26px; max-width: 200px; }
+.calib-map {
+  flex: 1 1 0; min-height: 0; position: relative;
+  border: 1px solid var(--line); border-radius: 6px;
+  background: #0f1114; overflow: hidden; cursor: crosshair;
+  display: flex; align-items: center; justify-content: center;
+}
+.calib-map canvas { display: block; flex: 0 0 auto; border-radius: 2px; }
+.calib-foot { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); flex: 0 0 auto; }
+.calib-btns { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.calib-btns .grow { flex: 1 1 auto; }
 
 .rm-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .rm-box { border: 1px solid var(--line); border-radius: 6px; background: #171a1f; display: flex; flex-direction: column; min-height: 0; }

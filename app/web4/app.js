@@ -241,7 +241,7 @@ function loadMap() {
   im.src = '/api3/map.png?rev=' + rev + '&t=' + Date.now();
 }
 
-/** 圆圈层：小圈=建筑位（全部保留），大圈=地点（认到建筑位就跟着建筑位走）。 */
+/** 圆圈层：只画这个种子里实际有建筑的「地点圈」；校准点不再单独画点。 */
 function buildCircles() {
   CIRCLES = [];
   if (!T || !T.ok || !T.map) return;
@@ -249,12 +249,6 @@ function buildCircles() {
   const anchors = T.anchors || [];
   const views = (T.pidInfo && T.pidInfo.spotView) || [];
 
-  for (const a of anchors) {
-    CIRCLES.push({
-      kind: 'anchor', x: a.world[0] - ox, y: oz - a.world[1], r: 7,
-      color: colorOf(a), anchor: a, hidden: false,
-    });
-  }
   for (const sp of views) {
     let anchor = null;
     const base = sp.attachId;
@@ -277,37 +271,16 @@ function buildCircles() {
       spot: sp, anchor, hidden: false,
     });
   }
-  // 同位置有地点时只显示一个圈（大圈优先）
-  const spots = CIRCLES.filter(c => c.kind === 'spot');
-  for (const c of CIRCLES) {
-    if (c.kind !== 'anchor') continue;
-    for (const s of spots) {
-      if (Math.hypot(s.x - c.x, s.y - c.y) <= 1.5) { c.hidden = true; break; }
-    }
-  }
 }
 
 function isSel(c) {
-  if (!SEL) return false;
-  if (c.kind === 'spot') return SEL.kind === 'spot' && SEL.row === c.spot.row;
-  return SEL.kind === 'anchor' && SEL.attachId === c.anchor.attachId;
+  if (!SEL || c.kind !== 'spot') return false;
+  return SEL.kind === 'spot' && SEL.row === c.spot.row;
 }
 
 function drawCircles() {
   const PI2 = Math.PI * 2;
-  for (const c of CIRCLES) {                    // 先画小圈（在下）
-    if (c.kind !== 'anchor' || c.hidden) continue;
-    const sel = isSel(c), hov = HOVER === c;
-    hctx.strokeStyle = 'rgba(20,22,26,.8)';
-    hctx.lineWidth = 4;
-    hctx.beginPath(); hctx.arc(c.x, c.y, c.r, 0, PI2); hctx.stroke();
-    hctx.strokeStyle = sel ? '#fff' : `rgba(${c.color},${hov ? 1 : .92})`;
-    hctx.lineWidth = sel ? 3 : 1.8;
-    hctx.beginPath(); hctx.arc(c.x, c.y, c.r, 0, PI2); hctx.stroke();
-    hctx.fillStyle = sel ? '#fff' : `rgba(${c.color},.9)`;
-    hctx.beginPath(); hctx.arc(c.x, c.y, sel ? 3.2 : 2, 0, PI2); hctx.fill();
-  }
-  for (const c of CIRCLES) {                    // 再画大圈（在上）
+  for (const c of CIRCLES) {                    // 只画地点圈
     if (c.kind !== 'spot') continue;
     const sel = isSel(c), hov = HOVER === c;
     if (sel) {
@@ -328,18 +301,12 @@ function drawCircles() {
 }
 
 function nearestCircle(x, y) {
-  let best = null, bd = 1e9, bestSpot = null, bsd = 1e9;
+  let best = null, bd = 1e9;
   for (const c of CIRCLES) {
-    if (c.hidden) continue;
     const d = Math.hypot(c.x - x, c.y - y);
-    const limit = c.kind === 'spot' ? c.r + 6 : 15;
-    if (d > limit) continue;
+    if (d > c.r + 6) continue;
     if (d < bd) { best = c; bd = d; }
-    if (c.kind === 'spot' && d < bsd) { bestSpot = c; bsd = d; }
   }
-  // 同一个圆心时优先大圈（有地点就选地点），容差 1.5px：
-  // 只有当大圈不比最近的那个圈远超过 1.5px 时才选大圈（否则点在空建筑位上会被旁边的大圈抢走）
-  if (bestSpot && bsd - bd <= 1.5) return bestSpot;
   return best;
 }
 
@@ -394,16 +361,10 @@ cv.addEventListener('click', ev => {
   const [x, y] = evPos(ev);
   const c = nearestCircle(x, y);
   if (!c) { SEL = null; drawOverlay(); closePicker(); return; }
-  if (c.kind === 'spot') {
-    SEL = { kind: 'spot', row: c.spot.row };       // 点地点：只高亮 + 右栏定位
-    drawOverlay();
-    closePicker();
-    highlightSpotRow(c.spot.row);
-  } else {
-    SEL = { kind: 'anchor', attachId: c.anchor.attachId };   // 点空建筑位：高亮 + 候选条
-    drawOverlay();
-    openAnchorPicker(c.anchor);
-  }
+  SEL = { kind: 'spot', row: c.spot.row };         // 点地点：只高亮 + 右栏定位
+  drawOverlay();
+  closePicker();
+  highlightSpotRow(c.spot.row);
 });
 
 cv.addEventListener('mousemove', ev => {
@@ -452,6 +413,7 @@ function tilesOf(cand) {
     tile: t.tile, icon: t.icon, attrIcon: t.attrIcon, attrName: t.attrName,
     label: t.name || t.realName || t.define || String(t.tile),
     isNew: !!t.new,
+    extra: !!t.extra,
   }));
 }
 
@@ -485,6 +447,7 @@ function renderPicker() {
     + (t.icon ? `<img src="/pin/${t.icon}.png" alt="">` : `<span class="noicon">${t.tile}</span>`)
     + `<img class="attr" src="/pin/${t.attrIcon || 'none_attr'}.png" title="${esc(t.attrName || '无属性')}" alt="">`
     + (t.isNew ? '<span class="pk-new">新</span>' : '')
+    + (t.extra ? '<span class="pk-extra">额外</span>' : '')
     + `<span class="pk-n">${esc(t.label)}</span></button>`
   )).join('');
   box.innerHTML = '<div class="pk-row"><span class="pk-head">' + esc(PICK.title)
@@ -560,7 +523,8 @@ $('layerBar').addEventListener('click', ev => {
 function spotDesc(v) {
   const nm = v.tileName || v.realName || '（未命名）';
   const vn = v.variantName || (v.variationId ? `变体 ${v.variationId}` : '无变体');
-  return `${v.tile} · ${nm} · ${vn}`;
+  const at = v.attachId != null ? `attach ${v.attachId} · ` : '';
+  return `${at}${v.tile} · ${nm} · ${vn}`;
 }
 
 function renderFoot() {
@@ -568,16 +532,12 @@ function renderFoot() {
   if (!T || !T.ok) { f.textContent = '填 bin 路径 → 打开；改动都落在工作副本上，点「保存」才写回 bin。'; return; }
   const c = HOVER;
   if (c && c.kind === 'spot') { f.textContent = '地点：' + spotDesc(c.spot); return; }
-  if (c && c.kind === 'anchor') {
-    f.textContent = `空建筑位 attach ${c.anchor.attachId} · ${c.anchor.attachName || ''}`;
-    return;
-  }
   if (SEL && SEL.kind === 'spot') {
     const v = ((T.pidInfo && T.pidInfo.spotView) || []).find(x => x.row === SEL.row);
     if (v) { f.textContent = '已选：' + spotDesc(v); return; }
   }
   if (T.selPid == null) { f.textContent = '在左栏点一个 set，再在右栏「种子」列表里点一个 pid。'; return; }
-  f.textContent = '点小圈 = 加地点 · 点大圈 = 定位到右栏那一行 · 双击大圈 = 换建筑 · 悬停 = 高亮';
+  f.textContent = '点圈 = 定位到右栏那一行 · 双击圈 = 换建筑 · 悬停 = 高亮并显示地点名';
 }
 
 function renderTree() {
@@ -1373,9 +1333,17 @@ async function openNames(page) {
     bosses: JSON.parse(JSON.stringify(r.bosses || {})),
     variants: r.variants || {},
     allTiles: r.allTiles || [],
-    page: page === 'boss' ? 'boss' : 'tile',
+    page: (page === 'boss' || page === 'point') ? page : 'tile',
     q: '',
     modOf: {},
+    points: [],
+    groups: {},
+    extraMap: {},
+    pSel: null,
+    pointTiles: [],
+    pointLoaded: false,
+    openGroups: new Set(),
+    lastClick: null,
   };
   for (const b of ((T && T.nightBosses) || [])) NM.modOf[b.id] = b.modifier;
   openModal({
@@ -1387,7 +1355,34 @@ async function openNames(page) {
       { label: '保存', cls: 'primary', onClick: el => guard(el, saveNames) },
     ],
   });
+  await loadPoints();
   renderNames();
+}
+
+/** 点位页数据：全部 AttachPoint + 官方/额外/新建筑候选。 */
+async function loadPoints() {
+  if (!NM) return;
+  if (!(T && T.ok)) { NM.pointLoaded = true; NM.points = []; return; }
+  const r = await api('/api3/attachlist');
+  if (!r || !r.ok) { NM.pointLoaded = true; NM.points = []; return; }
+  NM.points = r.points || [];
+  NM.groups = r.groups || {};
+  NM.pointTiles = r.tiles || [];
+  NM.extraMap = {};
+  for (const p of NM.points) {
+    const tiles = (p.extra || []).map(x => x.tile);
+    if (tiles.length) NM.extraMap[p.id] = tiles;
+  }
+  NM.pointLoaded = true;
+}
+
+/** 点位表用：查这个 attach 属于哪个组（大空洞成套点），返回 {rep,name,members} 或 null。 */
+function nmGrpOf(aid) {
+  for (const k of Object.keys((NM && NM.groups) || {})) {
+    const g = NM.groups[k];
+    if ((g.members || []).includes(aid)) return Object.assign({ rep: Number(g.rep || k) }, g);
+  }
+  return null;
 }
 
 function renderNames() {
@@ -1395,18 +1390,26 @@ function renderNames() {
   if (!root || !NM) return;
   const q = NM.q.trim().toLowerCase();
   const isTile = NM.page === 'tile';
+  const isBoss = NM.page === 'boss';
+  const isPoint = NM.page === 'point';
   const matchKeys = src => Object.keys(src).map(Number)
     .filter(k => !q || String(k).includes(q) || JSON.stringify(src[k]).toLowerCase().includes(q))
     .sort((a, b) => a - b);
   const src = isTile ? NM.tiles : NM.bosses;
-  const total = Object.keys(src).length;
-  const shown = matchKeys(src).length;
-  const info = (q ? `筛选出 ${shown} / ${total} 个` : `${total} 个`) + (isTile ? '建筑' : '夜晚 BOSS');
+  const total = isPoint ? (NM.points || []).length : Object.keys(src).length;
+  const shown = isPoint
+    ? (NM.points || []).filter(p => !q || String(p.id).includes(q)
+      || String(p.name || '').toLowerCase().includes(q)).length
+    : matchKeys(src).length;
+  const info = (q ? `筛选出 ${shown} / ${total} 个` : `${total} 个`)
+    + (isTile ? '建筑' : isBoss ? '夜晚 BOSS' : '点位');
   const bar = '<div class="nm-bar">'
     + `<button type="button" class="ptab${isTile ? ' on' : ''}" data-npage="tile">建筑</button>`
-    + `<button type="button" class="ptab${!isTile ? ' on' : ''}" data-npage="boss">夜晚 BOSS</button>`
-    + `<input id="nmQ" class="inp" type="text" spellcheck="false" placeholder="按 id 或名称过滤" value="${esc(NM.q)}">`
+    + `<button type="button" class="ptab${isBoss ? ' on' : ''}" data-npage="boss">夜晚 BOSS</button>`
+    + `<button type="button" class="ptab${isPoint ? ' on' : ''}" data-npage="point">点位</button>`
+    + `<input id="nmQ" class="inp" type="text" spellcheck="false" placeholder="${isPoint ? '按 attach 编号或名字过滤' : '按 id 或名称过滤'}" value="${esc(NM.q)}">`
     + (isTile ? '<button type="button" class="btn sm" id="nmAddBtn">+ 添加新建筑</button>' : '')
+    + (isPoint ? '<button type="button" class="btn sm" id="nmNewPoint">+ 新增点位</button>' : '')
     + `<span class="nm-info">${info}</span>`
     + '</div>';
   const addForm = isTile
@@ -1454,7 +1457,7 @@ function renderNames() {
       + '<thead><tr>'
       + '<th>tile</th><th>英文名</th><th>中文名</th><th>属性变体</th><th>预设 attach 点</th><th></th>'
       + '</tr></thead><tbody>' + (rows || '<tr><td colspan="6" class="muted">没有匹配项</td></tr>') + '</tbody></table></div>';
-  } else {
+  } else if (isBoss) {
     const keys = matchKeys(NM.bosses);
     const rows = keys.map(k => {
       const v = NM.bosses[k] || {};
@@ -1467,6 +1470,79 @@ function renderNames() {
       + '<thead><tr>'
       + '<th>bossId</th><th>modifier</th><th>英文名</th><th>中文名</th>'
       + '</tr></thead><tbody>' + (rows || '<tr><td colspan="4" class="muted">没有匹配项</td></tr>') + '</tbody></table></div>';
+  } else {
+    // 点位页：全部 AttachPoint，官方候选只读，额外候选可增删（存 attach_tiles.json）
+    const noBin = !(T && T.ok);
+    const pc = NM.points || [];
+    const visible = pc.filter(p => !q || String(p.id).includes(q)
+      || String(p.name || '').toLowerCase().includes(q));
+    const pointRow = p => {
+      const sel = NM.pSel === p.id;
+      const cal = p.isNew && !p.orig ? '<span class="badge new">新增</span>'
+        : p.calibrated ? '<span class="badge cal">已校准</span>'
+          : '<span class="muted" title="未校准：地图上按官方数据画">未校准</span>';
+      const chip = x => `<span class="at-chip" title="${esc(x.name)}">${x.tile}</span>`;
+      const off = (p.official || []).map(chip)
+        .concat((p.new || []).map(x => `<span class="at-chip isnew" title="名称表里的新建筑：${esc(x.name)}">${x.tile}</span>`));
+      const extra = NM.extraMap[p.id] || [];
+      const ex = extra.map(t => {
+        const nm = ((p.official || []).find(x => x.tile === t) || {}).name
+          || ((p.new || []).find(x => x.tile === t) || {}).name || '';
+        return `<span class="at-chip me">${t}${nm ? ' · ' + esc(nm) : ''}`
+          + `<button type="button" class="at-x" data-atdel="${p.id}:${t}" title="移除">✕</button></span>`;
+      }).join('');
+      return `<tr data-atrow="${p.id}"${sel ? ' class="onsel"' : ''} title="双击 = 校准这个点位">`
+        + `<td class="mono">${p.id}</td>`
+        + `<td title="${esc(p.name || '')}">${esc(p.name || '—')}</td>`
+        + `<td class="mono">${p.world ? p.world[0] + ',' + p.world[1] : '未定位'}</td>`
+        + `<td>${cal}</td>`
+        + `<td class="atlist">${off.join('') || '<span class="muted">—</span>'}</td>`
+        + `<td class="atlist">${ex || '<span class="muted">—</span>'}`
+        + ` <button type="button" class="iconbtn atadd" data-atadd="${p.id}" title="给这个点加额外候选建筑">＋</button></td>`
+        + '</tr>';
+    };
+    const rows = [];
+    const single = [];
+    const grpMap = new Map();
+    visible.forEach(p => {
+      const g = q ? null : nmGrpOf(p.id);
+      if (!g) { single.push(p); return; }
+      const rep = g.rep;
+      if (!grpMap.has(rep)) grpMap.set(rep, { name: g.name || ('组 ' + rep), points: [] });
+      grpMap.get(rep).points.push(p);
+    });
+    single.sort((a, b) => a.id - b.id).forEach(p => rows.push(pointRow(p)));
+    [...grpMap.entries()].sort((a, b) => a[0] - b[0]).forEach(([rep, g]) => {
+      const open = NM.openGroups.has(rep);
+      const calN = g.points.filter(x => x.calibrated).length;
+      rows.push(`<tr class="grprow"><td class="mono">${rep}</td>`
+        + `<td colspan="2">组:${esc(g.name)} · ${g.points.length} 个点位</td>`
+        + `<td>${calN}/${g.points.length} 校准</td>`
+        + `<td colspan="2"><button type="button" class="btn sm" data-grp="${rep}">${open ? '收起' : '展开'}</button>`
+        + ' <span class="muted">组点成套：换套在地图上双击精改</span></td></tr>');
+      if (open) g.points.forEach(p => rows.push(pointRow(p)));
+    });
+    html = (noBin
+      ? '<div class="nm-warn">未打开 bin：点位列表需要打开 regulation.bin 后才能显示。</div>'
+      : '<div class="nm-warn info">点位 = 游戏里的建筑位。官方候选来自官方种子实际用过的建筑（只读）；'
+        + '「额外」是你手加的，精改地图换建筑时一并可选。保存后写 src/data/attach_tiles.json。</div>')
+      + '<div class="nm-att-add" id="nmAttAdd" hidden><span>加到 <b id="nmAttAid">—</b>：</span>'
+      + '<input id="nmAttTile" class="inp" type="number" list="nmAttTiles" placeholder="tile id（输入可筛选）" spellcheck="false">'
+      + '<datalist id="nmAttTiles">' + (NM.pointTiles || []).map(t => (
+        `<option value="${t.tile}">${esc(t.name || '')}</option>`)).join('') + '</datalist>'
+      + '<button type="button" class="btn primary sm" id="nmAttOk">添加</button>'
+      + '<button type="button" class="btn sm" id="nmAttX">取消</button></div>'
+      + '<div class="nm-att-add" id="nmPointAdd" hidden><span>新增点位：</span>'
+      + '<input id="nmPointId" class="inp" type="number" placeholder="attach 编号（任意，别和现有重复）" style="flex:0 0 230px" spellcheck="false">'
+      + '<input id="nmPointName" class="inp" type="text" placeholder="名字（可选）" style="flex:1 1 160px" spellcheck="false">'
+      + '<button type="button" class="btn primary sm" id="nmPointOk">创建并校准</button>'
+      + '<button type="button" class="btn sm" id="nmPointX">取消</button></div>'
+      + '<div class="tblwrap" style="max-height:54vh"><table class="tbl nm pt">'
+      + '<colgroup><col style="width:70px"><col style="width:200px"><col style="width:120px">'
+      + '<col style="width:86px"><col><col></colgroup>'
+      + '<thead><tr><th>attach</th><th>名字</th><th>坐标</th><th>校准</th>'
+      + '<th>官方候选</th><th>额外候选</th></tr></thead>'
+      + '<tbody>' + (rows || '<tr><td colspan="6" class="muted">没有匹配项</td></tr>') + '</tbody></table></div>';
   }
   root.innerHTML = bar + addForm + html;
   const inp = $('nmQ');
@@ -1520,6 +1596,54 @@ function nmAddCommit() {
   toast('已加入名称表（点「保存」后生效）', 'ok');
 }
 
+/* ---------- 点位表：额外候选 ---------- */
+function nmAttCommit() {
+  if (!NM) return;
+  const aidEl = $('nmAttAid');
+  const tileEl = $('nmAttTile');
+  const aid = int(aidEl ? aidEl.textContent : 0);
+  const tile = int(tileEl ? tileEl.value : 0);
+  if (!aid || !tile) { toast('请填写 tile id', 'warn'); return; }
+  if (!(NM.pointTiles || []).some(x => int(x.tile) === tile)) {
+    toast('param 里没有这个 tile，先确认 id', 'err');
+    return;
+  }
+  const p = (NM.points || []).find(x => int(x.id) === aid);
+  if (p && ((p.official || []).some(x => int(x.tile) === tile)
+    || (p.new || []).some(x => int(x.tile) === tile))) {
+    toast('这个建筑已经是官方候选了，不用再加', 'warn');
+    return;
+  }
+  const arr = (NM.extraMap[aid] || []).filter(x => String(x) !== String(tile));
+  arr.push(tile);
+  NM.extraMap[aid] = arr;
+  if ($('nmAttAdd')) $('nmAttAdd').hidden = true;
+  renderNames();
+  toast('已加入额外候选（点「保存」后生效）', 'ok');
+}
+
+/** 新增一个 attach 点位：先按地图中心创建，然后打开校准窗口让用户点位置。 */
+async function nmPointCommit() {
+  if (!NM) return;
+  const idEl = $('nmPointId');
+  const id = int(idEl ? idEl.value : 0);
+  if (!id) { toast('请填 attach 编号', 'warn'); return; }
+  if ((NM.points || []).some(x => int(x.id) === id)) {
+    toast('这个编号已经在点位表里了，双击那一行校准即可', 'warn');
+    return;
+  }
+  const name = ($('nmPointName') && $('nmPointName').value.trim()) || '';
+  const world = [T.map.ox + MAP_SIZE / 2, T.map.oz - MAP_SIZE / 2];
+  const r = await api('/api3/attach_calib', { id, world, name });
+  if (!r || !r.ok) { toast((r && r.error) || '新增点位失败', 'err'); return; }
+  if (r.tree) T = r.tree;
+  await loadPoints();
+  if ($('nmPointAdd')) $('nmPointAdd').hidden = true;
+  renderNames();
+  toast(`已创建点位 ${id}，点一下地图定位`, 'ok');
+  openCalib(id);
+}
+
 async function saveNames() {
   if (!NM) return;
   // 中文名 / 变体名是单向渲染的输入框，保存前必须先回写到 NM 副本
@@ -1556,10 +1680,206 @@ async function saveNames() {
   };
   const r = await api('/api3/names', { tiles: clean(NM.tiles), bosses: clean(NM.bosses) });
   if (!r || !r.ok) { toast((r && r.error) || '保存名称表失败', 'err'); return; }
+  // 点位「额外候选」与名称表一起保存（attach_tiles.json，只在有改动时有意义）
+  const at = await api('/api3/attach_tiles', { extra: NM.extraMap || {} });
+  if (!at || !at.ok) { toast((at && at.error) || '保存点位额外候选失败', 'err'); return; }
   toast(`已保存，共 ${r.count} 条` + (r.bossCount != null ? `（夜晚 BOSS ${r.bossCount} 条）` : ''), 'ok');
   closeModal();
   const t = await api('/api3/tree');       // 名称缓存已清，刷新后新名字立刻生效
   if (t && t.ok) { T = t; renderAll(); }
+}
+
+/* ============================================================
+   点位校准弹窗（双击点位表里的行）
+   ============================================================ */
+let CALIB = null;
+
+async function openCalib(aid) {
+  if ($('calibLayer')) return;           // 已经打开校准层，避免重复叠加
+  const p = ((NM && NM.points) || []).find(x => x.id === aid);
+  if (!p) return;
+  CALIB = {
+    aid,
+    p,
+    world: [p.world[0], p.world[1]],
+    orig: p.orig ? [p.orig[0], p.orig[1]] : null,
+    // 校准底图：干净底图（不带图标），默认当前 set 的地形
+    terrain: (T && T.terrain) || 'limveld',
+    img: null,
+    obs: null,
+  };
+  const defTerr = CALIB.terrain;
+  const layer = document.createElement('div');
+  layer.className = 'calib-layer';
+  layer.id = 'calibLayer';
+  layer.innerHTML = '<div class="calib-win">'
+    + '<div class="calib-head"><b>校准点位 ' + aid
+    + (p.name ? ' · ' + esc(p.name) : '') + '</b>'
+    + '<span class="muted">点击地图设定位置 · 正方形 1:1 显示</span>'
+    + '<span class="grow"></span>'
+    + '<label class="calib-terr">底图'
+    + '<select class="sel" id="calibTerr">'
+    + ((T && T.maps) || []).map(m => '<option value="' + esc(m.id) + '"'
+        + (m.id === defTerr ? ' selected' : '') + '>' + esc(m.name) + '</option>').join('')
+    + '</select></label>'
+    + '<button type="button" class="iconbtn" data-calib="cancel" title="关闭">✕</button></div>'
+    + '<div class="nm-warn info">灰点 = 官方推算位置（参考），金色点 = 校准位置。'
+    + '点地图一下 = 设新位置；保存后精改地图和圈都用新坐标。</div>'
+    + '<div class="calib-map" id="calibBox"><canvas id="calibCv"></canvas></div>'
+    + '<div class="calib-foot" id="calibFoot"></div>'
+    + '<div class="calib-btns">'
+    + '<button type="button" class="btn" data-calib="reset">还原官方</button>'
+    + '<span class="grow"></span>'
+    + '<button type="button" class="btn" data-calib="cancel">取消</button>'
+    + '<button type="button" class="btn primary" data-calib="save">保存</button>'
+    + '</div></div>';
+  document.body.appendChild(layer);
+  layer.addEventListener('click', ev => {
+    const b = ev.target.closest('[data-calib]');
+    if (!b) return;
+    if (b.dataset.calib === 'reset') calibReset();
+    else if (b.dataset.calib === 'cancel') closeCalib();
+    else calibSave(b);
+  });
+  calibSetup();
+}
+
+function closeCalib() {
+  if (CALIB && CALIB.obs) { try { CALIB.obs.disconnect(); } catch (e) { /* noop */ } }
+  CALIB = null;
+  const layer = $('calibLayer');
+  if (layer) layer.remove();
+}
+
+function calibSetup() {
+  const cv = $('calibCv');
+  if (!cv || !CALIB) return;
+  const box = $('calibBox');
+  /* 正方形 1:1 + DPR 放大：地图是 1536×1536，显示用 same 边长，点世界再除 scale 保证精度
+     （之前按 0.72 比例拉伸 + CSS 100% 拉伸，会变形、发糊，且点击换算对不上） */
+  const layout = () => {
+    const side = Math.max(320, Math.min(box.clientWidth || 760, box.clientHeight || 560) - 2);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    cv.style.width = side + 'px';
+    cv.style.height = side + 'px';
+    cv.width = Math.round(side * dpr);
+    cv.height = Math.round(side * dpr);
+    calibDraw();
+  };
+  layout();
+  requestAnimationFrame(layout);
+  if (window.ResizeObserver) {
+    try {
+      CALIB.obs = new ResizeObserver(layout);
+      CALIB.obs.observe(box);
+    } catch (e) { /* noop */ }
+  }
+  const sel = $('calibTerr');
+  if (sel) sel.addEventListener('change', () => { CALIB.terrain = sel.value; calibLoadBase(); });
+  calibLoadBase();
+  cv.addEventListener('click', ev => {
+    const r = cv.getBoundingClientRect();
+    const x = (ev.clientX - r.left) * (cv.width / r.width);
+    const y = (ev.clientY - r.top) * (cv.height / r.height);
+    const scale = cv.width / MAP_SIZE;
+    CALIB.world = [
+      Math.round((T.map.ox + x / scale) * 10) / 10,
+      Math.round((T.map.oz - y / scale) * 10) / 10,
+    ];
+    calibDraw();
+  });
+}
+
+/** 加载校准用干净底图（不带建筑图标）；切换地形时重新加载 */
+function calibLoadBase() {
+  if (!CALIB) return;
+  const im = new Image();
+  im.onload = () => { if (CALIB) { CALIB.img = im; calibDraw(); } };
+  im.onerror = () => { if (CALIB) { CALIB.img = null; calibDraw(); } };
+  im.src = '/api3/basemap?terrain=' + encodeURIComponent(CALIB.terrain);
+}
+
+function calibDraw() {
+  const cv = $('calibCv');
+  if (!cv || !CALIB || !cv.width) return;
+  const c = cv.getContext('2d');
+  const scale = cv.width / MAP_SIZE;   // 内部像素 / 世界单位
+  const k = scale;                     // 点/线宽按比例放大，DPR 2 时依然清晰
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.clearRect(0, 0, cv.width, cv.height);
+  c.fillStyle = '#0f1114';
+  c.fillRect(0, 0, cv.width, cv.height);
+  if (CALIB.img) {
+    c.setTransform(scale, 0, 0, scale, 0, 0);
+    c.drawImage(CALIB.img, 0, 0, MAP_SIZE, MAP_SIZE);
+    c.setTransform(1, 0, 0, 1, 0, 0);
+  } else {
+    c.fillStyle = 'rgba(138,148,163,.85)';
+    c.font = '13px "Microsoft YaHei",sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText('底图加载中…', cv.width / 2, cv.height / 2);
+    c.textAlign = 'start';
+    c.textBaseline = 'alphabetic';
+  }
+  const toPx = w => [(w[0] - T.map.ox) * scale, (T.map.oz - w[1]) * scale];
+  if (CALIB.orig) {
+    const [ox, oy] = toPx(CALIB.orig);
+    const [gx0, gy0] = toPx(CALIB.world);
+    c.strokeStyle = 'rgba(200,205,212,.55)';
+    c.lineWidth = Math.max(1, 1.2 * k);
+    c.setLineDash([4 * k, 4 * k]);
+    c.beginPath(); c.moveTo(ox, oy); c.lineTo(gx0, gy0); c.stroke();
+    c.setLineDash([]);
+    c.strokeStyle = 'rgba(226,231,238,.95)';
+    c.lineWidth = Math.max(1, 1.5 * k);
+    c.beginPath(); c.arc(ox, oy, 10 * k, 0, Math.PI * 2); c.stroke();
+    c.fillStyle = 'rgba(226,231,238,.95)';
+    c.beginPath(); c.arc(ox, oy, 4 * k, 0, Math.PI * 2); c.fill();
+    c.font = 'bold ' + Math.max(11, 11 * k) + 'px sans-serif';
+    c.fillText('官方', ox + 14 * k, oy + 4 * k);
+  }
+  const [x, y] = toPx(CALIB.world);
+  c.strokeStyle = '#d8b45a';
+  c.fillStyle = 'rgba(216,180,90,.3)';
+  c.lineWidth = Math.max(1.5, 2 * k);
+  c.beginPath(); c.arc(x, y, 14 * k, 0, Math.PI * 2); c.fill(); c.stroke();
+  c.fillStyle = '#d8b45a';
+  c.beginPath(); c.arc(x, y, 3.5 * k, 0, Math.PI * 2); c.fill();
+  const foot = $('calibFoot');
+  if (foot) {
+    const p = CALIB.p;
+    foot.innerHTML = `<span class="mono">attach ${CALIB.aid}</span>`
+      + (p.calibrated ? '<span class="badge cal">已校准</span>' : '<span class="muted">未校准</span>')
+      + ` <span class="mono">world ${CALIB.world[0]}, ${CALIB.world[1]}</span>`
+      + (CALIB.orig ? ` <span class="muted">官方 ${CALIB.orig[0]}, ${CALIB.orig[1]}</span>` : '');
+  }
+}
+
+async function calibSave(el) {
+  if (!CALIB) return;
+  const aid = CALIB.aid;
+  const r = await api('/api3/attach_calib', { id: aid, world: CALIB.world });
+  if (!r || !r.ok) { toast((r && r.error) || '保存校准失败', 'err'); return; }
+  if (r.tree) T = r.tree;
+  await loadPoints();
+  closeCalib();
+  renderNames();
+  renderAll();
+  toast(`点位 ${aid} 已校准，圈位已更新`, 'ok');
+}
+
+async function calibReset() {
+  if (!CALIB) return;
+  const aid = CALIB.aid;
+  const r = await api('/api3/attach_calib', { id: aid, reset: true });
+  if (!r || !r.ok) { toast((r && r.error) || '还原失败', 'err'); return; }
+  if (r.tree) T = r.tree;
+  await loadPoints();
+  closeCalib();
+  renderNames();
+  renderAll();
+  toast(`点位 ${aid} 已还原官方位置`, 'ok');
 }
 
 /* ============================================================
@@ -1957,6 +2277,60 @@ $('modalBody').addEventListener('click', ev => {
       }
       return;
     }
+    const grp = t.closest('[data-grp]');
+    if (grp) {
+      const rep = int(grp.dataset.grp);
+      if (NM.openGroups.has(rep)) NM.openGroups.delete(rep); else NM.openGroups.add(rep);
+      renderNames();
+      return;
+    }
+    if (t.closest('#nmNewPoint')) {
+      if ($('nmPointAdd')) $('nmPointAdd').hidden = false;
+      if ($('nmPointId')) {
+        $('nmPointId').value = '';
+        try { $('nmPointId').focus(); } catch (e) { /* noop */ }
+      }
+      return;
+    }
+    if (t.closest('#nmPointX')) { if ($('nmPointAdd')) $('nmPointAdd').hidden = true; return; }
+    if (t.closest('#nmPointOk')) { nmPointCommit(); return; }
+    const padd = t.closest('[data-atadd]');
+    if (padd) {
+      const id = int(padd.dataset.atadd);
+      if ($('nmAttAid')) $('nmAttAid').textContent = String(id);
+      if ($('nmAttTile')) $('nmAttTile').value = '';
+      if ($('nmAttAdd')) $('nmAttAdd').hidden = false;
+      if ($('nmAttTile')) { try { $('nmAttTile').focus(); } catch (e) { /* noop */ } }
+      return;
+    }
+    const pdel = t.closest('[data-atdel]');
+    if (pdel) {
+      const parts = String(pdel.dataset.atdel).split(':');
+      const arr = (NM.extraMap[parts[0]] || []).filter(x => String(x) !== parts[1]);
+      if (arr.length) NM.extraMap[parts[0]] = arr; else delete NM.extraMap[parts[0]];
+      renderNames();
+      toast('已移除额外候选（点「保存」后生效）', 'ok');
+      return;
+    }
+    if (t.closest('#nmAttOk')) { nmAttCommit(); return; }
+    if (t.closest('#nmAttX')) { if ($('nmAttAdd')) $('nmAttAdd').hidden = true; return; }
+    const prow = t.closest('[data-atrow]');
+    if (prow) {
+      const id = int(prow.dataset.atrow);
+      const now = Date.now();
+      // 点击不重建表格（重建会打断原生双击、重置滚动），双击在这里手动识别
+      if (NM.lastClick && NM.lastClick.id === id && now - NM.lastClick.t < 450) {
+        NM.lastClick = null;
+        openCalib(id);
+        return;
+      }
+      NM.lastClick = { id, t: now };
+      NM.pSel = id;
+      document.querySelectorAll('#nmRoot [data-atrow]').forEach(tr => {
+        tr.classList.toggle('onsel', int(tr.dataset.atrow) === id);
+      });
+      return;
+    }
   }
   if (RM) {
     const pg = t.closest('[data-rpage]');
@@ -1966,6 +2340,12 @@ $('modalBody').addEventListener('click', ev => {
     const all = t.closest('[data-rmall]');
     if (all) { rmBulk(all.dataset.rmall); return; }
   }
+});
+
+$('modalBody').addEventListener('dblclick', ev => {
+  const row = ev.target.closest('[data-atrow]');
+  if (!row || !NM) return;
+  openCalib(int(row.dataset.atrow));
 });
 
 $('modalBody').addEventListener('input', ev => {

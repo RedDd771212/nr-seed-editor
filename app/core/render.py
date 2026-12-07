@@ -172,9 +172,9 @@ def render(template_spots, draft_spots, labels=True, bg=None, allowed=None, ring
     return canvas
 
 
-def png_bytes(template_spots, draft_spots, rev='', bg=None, allowed=None, rings=True) -> bytes:
+def png_bytes(template_spots, draft_spots, rev='', bg=None, allowed=None, rings=True, labels=True) -> bytes:
     from io import BytesIO
-    im = render(template_spots, draft_spots, bg=bg, allowed=allowed, rings=rings)
+    im = render(template_spots, draft_spots, bg=bg, allowed=allowed, rings=rings, labels=labels)
     buf = BytesIO()
     im.convert('RGB').save(buf, format='PNG')
     return buf.getvalue()
