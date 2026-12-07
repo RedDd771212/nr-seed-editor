@@ -279,6 +279,27 @@ def _apply_core(plan, params_dir: Path, def_dir, model: PatternModel) -> ApplyRe
         pt = m2.patterns.get(e['pid'])
         got = _i(pt.playarea.get(e['field'])) if pt and pt.playarea else None
         rep.checks.append((f"pid {e['pid']} playarea.{e['field']} = {e['new']}", got == _i(e['new'])))
+    # flag 行级改动：改过的字段对得上；插入的行确实出现在这个种子里；删掉的行确实没了
+    flag_rows_now = pd2.rows(T_FLAG)
+    for e in getattr(plan, 'flag_row_edits', []):
+        rid = int(e['row_id'])
+        row = flag_rows_now.get(rid)
+        ok = bool(row) and _i(row.get(e['field'])) == _i(e['new'])
+        if not ok:      # 插行顺延过 id，退一步按「这个种子里有这组值」核对
+            pt = m2.patterns.get(e['pid'])
+            ok = any(_i(r.get(e['field'])) == _i(e['new'])
+                     for r in (pt.flags if pt else []))
+        rep.checks.append((f"flag 行 {rid}.{e['field']} = {e['new']}", ok))
+    for add in getattr(plan, 'flag_adds', []):
+        pt = m2.patterns.get(add['pid'])
+        ok = bool(pt) and any(_i(r.get('eventFlag')) == _i(add['eventFlag'])
+                              and _i(r.get('modifier')) == _i(add['modifier'])
+                              and _i(r.get('modifierSet')) == _i(add['modifierSet'])
+                              for r in pt.flags)
+        rep.checks.append((f"pid {add['pid']} 新 flag 行 ({add['eventFlag']},"
+                           f"{add['modifier']},{add['modifierSet']}) 已写入", ok))
+    for rid in getattr(plan, 'flag_removes', []):
+        rep.checks.append((f'flag 行 {rid} 已删除', int(rid) not in flag_rows_now))
     for sid in plan.removed_sets:
         rep.checks.append((f'set {sid} 已删除', sid not in m2.sets))
     if plan.moves:
@@ -449,12 +470,54 @@ def _apply_set_edits(plan, tables: dict):
             t.set_field(e['sid'], e['field'], e['new'])
 
 
+def _row_ids_of(t, pid: int) -> list[int]:
+    """这张表里 patternId == pid 的所有行 id。"""
+    off, _s, _b, fmt = t.fm['patternId']
+    return [rid for rid, d in t.data.items()
+            if struct.unpack_from('<' + fmt, d, off)[0] == int(pid)]
+
+
+def _shift_ids_from(t, nid: int) -> None:
+    """把 >= nid 的行 id 整体 +1（从大到小改，避免撞号）。行 id 没有别的表引用。"""
+    for rid in sorted((r for r in t.data if r >= nid), reverse=True):
+        t.data[rid + 1] = t.data.pop(rid)
+        if rid in t.names:
+            t.names[rid + 1] = t.names.pop(rid)
+    t.dirty = True
+
+
+def _flag_block_id(t, pid: int) -> int:
+    """新 flag 行的 id：塞进这个种子自己的号段 —— 取段末 +1；
+    该号已经被下一段占了（官方表里 518/520 个种子都是紧挨着的），
+    就把后面所有行 id 顺延 +1，让新行落在段内。"""
+    ids = _row_ids_of(t, pid)
+    nid = (max(ids) + 1) if ids else t.new_id()
+    if nid in t.data:
+        _shift_ids_from(t, nid)
+    return nid
+
+
 def _apply_flag_row_edits(plan, tables: dict):
+    """flag 行：改字段 / 删行 / 插行（插行的 id 塞进种子自己的号段）。"""
     t = tables['flag']
+    for rid in getattr(plan, 'flag_removes', []):
+        if not t.exists(rid):
+            raise KeyError(f'flag 行 {rid} 不存在')
+        t.remove(rid)
     for e in plan.flag_row_edits:
         if not t.exists(e['row_id']):
             raise KeyError(f'flag 行 {e["row_id"]} 不存在')
         t.set_field(e['row_id'], e['field'], e['new'])
+    for add in getattr(plan, 'flag_adds', []):
+        src = add.get('source_row')
+        if src is None or src not in t.data:
+            src = next(iter(t.data))          # 兜底：拿表里第一行当模板
+        nid = _flag_block_id(t, add['pid'])
+        t.add(nid, bytearray(t.data[src]), f"p{add['pid']}_flag")
+        t.set_field(nid, 'patternId', add['pid'])
+        t.set_field(nid, 'eventFlag', add['eventFlag'])
+        t.set_field(nid, 'modifier', add['modifier'])
+        t.set_field(nid, 'modifierSet', add['modifierSet'])
 
 
 def _apply_spot_edits(plan, tables: dict):

@@ -839,14 +839,67 @@ function tabNight(info) {
     + '<div class="hint">选下拉会自动带出 modifier；也可以直接填 bossId 与 modifier，再点「应用」。</div></div>';
 }
 
+function flagLevelBadge(level) {
+  if (level === 'ok') return '<span class="flv ok">已确定</span>';
+  if (level === 'doubt') return '<span class="flv doubt">存疑</span>';
+  return '<span class="flv unk">未确认</span>';
+}
+
+function flagLegendHtml() {
+  const lg = (T && T.flagLegend) || {};
+  const list = (obj, n) => Object.entries(obj || {}).map(([k, v]) => `${k}=${esc(v)}`).join('　');
+  const parts = [
+    ['地形（modifierSet 0）', list(lg.terrain)],
+    ['事件 gate（modifier = 抽签位）', list(lg.gate)],
+    ['突发事件 flag', list(lg.event)],
+  ].filter(x => x[1]);
+  if (!parts.length) return '';
+  return '<div class="flaglegend">' + parts.map(([k, v]) => `<div><b>${k}</b>：${v}</div>`).join('') + '</div>';
+}
+
 function tabFlags(info) {
   const fl = info.flags || [];
-  if (!fl.length) return '<div class="empty sm">这个种子没有 flag 行</div>';
-  return '<div class="tblwrap"><table class="tbl"><thead><tr><th>eventFlag</th><th>modifier</th><th>modifierSet</th>'
-    + '<th>名称</th></tr></thead><tbody>'
-    + fl.map(f => `<tr><td class="mono">${esc(f.eventFlag)}</td><td class="mono">${esc(f.modifier)}</td>`
-      + `<td class="mono">${esc(f.modifierSet)}</td><td>${esc(f.name || '')}</td></tr>`).join('')
-    + '</tbody></table></div>';
+  const rows = fl.map(f => `<tr>
+      <td class="mono rowno">${f.row}</td>
+      <td><input class="inp sm mono" data-ff="eventFlag" data-row="${f.row}" type="text" spellcheck="false" value="${esc(f.eventFlag)}"></td>
+      <td><input class="inp sm mono" data-ff="modifier" data-row="${f.row}" type="text" spellcheck="false" value="${esc(f.modifier)}"></td>
+      <td><input class="inp sm mono" data-ff="modifierSet" data-row="${f.row}" type="text" spellcheck="false" value="${esc(f.modifierSet)}"></td>
+      <td class="fn">${esc(f.note || '')} ${flagLevelBadge(f.level)}</td>
+      <td class="fdel"><button type="button" class="iconbtn danger" data-flagdel="${f.row}" title="删掉这一行">✕</button></td>
+    </tr>`).join('');
+  return '<div class="tblwrap"><table class="tbl flagtbl"><thead><tr><th>行 id</th><th>eventFlag</th>'
+    + '<th>modifier</th><th>modifierSet</th><th>含义</th><th></th></tr></thead><tbody>'
+    + (rows || '<tr><td colspan="6" class="empty sm">这个种子没有 flag 行</td></tr>')
+    + '</tbody></table></div>'
+    + '<div class="flagadd">'
+    + '<span class="muted">插入一行：</span>'
+    + '<input id="faEf" class="inp sm mono" type="text" spellcheck="false" placeholder="eventFlag">'
+    + '<input id="faMod" class="inp sm mono" type="text" spellcheck="false" placeholder="modifier">'
+    + '<input id="faMs" class="inp sm mono" type="text" spellcheck="false" placeholder="modifierSet">'
+    + '<button id="btnFlagAdd" class="btn sm" type="button">＋ 插入</button>'
+    + '</div>'
+    + '<div class="hint">插入会把行 id 塞进这个种子的号段（段末 +1，被占就整段顺延）。'
+    + '三个值手动填；预设组合还没做。patternId 是种子号，不可改。</div>'
+    + flagLegendHtml();
+}
+
+function commitFlagField(inp) {
+  if (!T || !T.pidInfo) return;
+  const row = int(inp.dataset.row);
+  const field = inp.dataset.ff;
+  const cur = (T.pidInfo.flags || []).find(f => f.row === row);
+  if (!cur) return;
+  const v = int(inp.value);
+  if (v === int(cur[field])) return;
+  guard(inp, () => applyOp('flag_field', { pid: T.selPid, row, field, value: v }, `已改 flag 行 ${row} 的 ${field}`));
+}
+
+function addFlagRow() {
+  if (!T || T.selPid == null) return;
+  const ef = int(q('#faEf').value), mod = int(q('#faMod').value), ms = int(q('#faMs').value);
+  guard(q('#btnFlagAdd'), () => planThenApply('flag_add',
+    { pid: T.selPid, eventFlag: ef, modifier: mod, modifierSet: ms },
+    `给种子 ${T.selPid} 插一行 flag (${ef}, ${mod}, ${ms})`, '确认插入'));
 }
 
 function renderTabBody() {
@@ -990,6 +1043,23 @@ $('rBody').addEventListener('click', ev => {
   const t = ev.target;
   const del = t.closest('[data-del]');
   if (del) { askDeleteSpot(T.selPid, int(del.dataset.del)); return; }
+  const fdel = t.closest('[data-flagdel]');
+  if (fdel) {
+    const row = int(fdel.dataset.flagdel);
+    confirmModal({
+      title: `删掉 flag 行 ${row}？`,
+      text: '删之前会先预演一遍，确认后才真正删除；删完可以用「撤销一步」回来。',
+      okLabel: '预演并删除', danger: true,
+      onOk: async () => {
+        closeModal();
+        await showPlanStep('flag_remove', { pid: T.selPid, row },
+          { title: `删除 flag 行 ${row} · 预演`, okLabel: '确认删除', danger: true });
+        return false;
+      },
+    });
+    return;
+  }
+  if (t.closest('#btnFlagAdd')) { addFlagRow(); return; }
   const tile = t.closest('[data-tile]');
   if (tile) { openTilePicker(int(tile.dataset.tile), int(tile.dataset.attach), T.selPid); return; }
   const ap = t.closest('[data-applynight]');
@@ -1017,12 +1087,14 @@ $('rBody').addEventListener('change', ev => {
     return;
   }
   if (t.dataset && t.dataset.var) commitVar(t);
+  if (t.dataset && t.dataset.ff) commitFlagField(t);
 });
 
 $('rBody').addEventListener('keydown', ev => {
   if (ev.key !== 'Enter') return;
   const t = ev.target;
   if (t.dataset && t.dataset.var) { commitVar(t); return; }
+  if (t.dataset && t.dataset.ff) { commitFlagField(t); return; }
   if (t.dataset && t.dataset.nboss) applyNight(int(t.dataset.nboss));
   else if (t.dataset && t.dataset.nmod) applyNight(int(t.dataset.nmod));
 });

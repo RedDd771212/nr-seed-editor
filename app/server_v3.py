@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT / 'src'))
 from app.core.project import Project, DEF_DIR                 # noqa: E402
 from app.core.patternset import (                             # noqa: E402
     PatternModel, RAREMAP_NAMES, T_FLAG, T_AREA, T_SPOT,
+    flag_note, GATE_NAMES, TERRAIN_FLAGS, EVENT_FLAGS,
 )
 from app.core.pswriter import Session, save_to_bin            # noqa: E402
 from app.core import render                                   # noqa: E402
@@ -769,6 +770,12 @@ def _tree() -> dict:
                         for b, m in sorted(p.boss_modifier().items())],
         'anchors': anchors,
         'playareas': _playarea_options(),
+        # flag 语义图例（只放已确定的；UI 上给自建插入当选项提示）
+        'flagLegend': {
+            'terrain': {str(k): v for k, v in sorted(TERRAIN_FLAGS.items())},
+            'gate': {str(k): v for k, v in sorted(GATE_NAMES.items())},
+            'event': {str(k): v for k, v in sorted(EVENT_FLAGS.items())},
+        },
     }
     pid = STATE['sel_pid']
     if pid is not None and pid in m.patterns:
@@ -795,7 +802,11 @@ def _tree() -> dict:
             'playarea': pt.playarea,
             'flags': [{'row': int(r['_id']), 'eventFlag': r.get('eventFlag'),
                        'modifier': r.get('modifier'), 'modifierSet': r.get('modifierSet'),
-                       'name': (r.get('_name') or '')} for r in pt.flags],
+                       'name': (r.get('_name') or ''),
+                       'note': flag_note(r.get('eventFlag') or 0, r.get('modifier') or 0,
+                                         r.get('modifierSet') or 0)[0],
+                       'level': flag_note(r.get('eventFlag') or 0, r.get('modifier') or 0,
+                                          r.get('modifierSet') or 0)[1]} for r in pt.flags],
             'night': list(pt.boss_modifier),
             'combo': list(pt.combo) if pt.combo else None,
         }
@@ -853,6 +864,15 @@ def _plan(op: str, args: dict):
                                 None if args.get('variationId') is None else int(args['variationId']))
     if op == 'playarea':
         return m.plan_playarea(int(args['pid']), args['fields'])
+    if op == 'flag_field':
+        return m.plan_flag_field(int(args['pid']), int(args['row']),
+                                 str(args['field']), args['value'])
+    if op == 'flag_add':
+        return m.plan_flag_add(int(args['pid']), int(args['eventFlag']),
+                               int(args['modifier']), int(args['modifierSet']),
+                               None if args.get('sourceRow') is None else int(args['sourceRow']))
+    if op == 'flag_remove':
+        return m.plan_flag_remove(int(args['pid']), int(args['row']))
     raise ValueError(f'未知操作：{op}')
 
 

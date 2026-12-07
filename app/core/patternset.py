@@ -55,6 +55,82 @@ def maptype_mod(rare: int) -> int:
 # 池子里被忽略的"脏数据"白名单（docs/eventFlag规律.md 里的结论）
 FLAG_WHITELIST = {7535, 1046400230, 1038400230}
 
+# ---------------------------------------------------------------- flag 语义注释
+# 只收「已经用数据/脚本完全确定」的；拿不准的一律标 unknown，
+# 避免 UI 上写出听起来很确定、其实是猜的名字（docs/FLAG调研总结.md §2.5）。
+TERRAIN_FLAGS = {7600: '默认地形', 7601: '山顶', 7602: '火山',
+                 7603: '腐败森林', 7604: '大空洞', 7605: '隐城'}
+
+# modifierSet=0 行里的 modifier = 「事件 gate 抽签位」
+GATE_NAMES = {
+    120: '夜王连续出现', 140: '疯狂地带', 180: '敌群大量出现', 200: '陨石',
+    210: '行走灵庙', 230: '魔法塔',
+    600: '夜之三头犬干扰（8077）',
+    601: '干扰者·智慧虫（8078）', 602: '干扰者·Baphomet（8079）',
+    603: '干扰者·抽象怪（8076）', 604: '干扰者·Margit（8075）',
+    10000: 'Margit 预约（8080）', 10001: '抽象怪预约（8081）',
+}
+
+# 突发事件 flag：7700 段 = 第一夜，7720 段 = 第二夜
+EVENT_FLAGS = {
+    7700: '夜王连续出现（夜1）', 7701: '陨石（夜1）', 7702: '行走灵庙（夜1）',
+    7703: '弱化监狱（未实装）', 7704: '敌群大量出现（夜1）',
+    7705: '夜王干扰（夜1）', 7706: '魔法塔（未实装）', 7707: '疯狂地带（夜1）',
+    7720: '夜王连续出现（夜2）', 7721: '陨石（夜2）', 7722: '行走灵庙（夜2）',
+    7723: '弱化监狱（未实装）', 7724: '敌群大量出现（夜2）',
+    7725: '夜王干扰（夜2）', 7726: '魔法塔（未实装）', 7727: '疯狂地带（夜2）',
+}
+
+NIGHT_MODIFIERS = {800: '第一夜', 801: '第二夜'}
+
+
+def flag_note(event_flag: int, modifier: int, modifier_set: int) -> tuple[str, str]:
+    """返回 (注释, 置信度)。置信度：ok=已确定 / doubt=存疑 / unknown=未确认。"""
+    ef, mod, ms = int(event_flag or 0), int(modifier or 0), int(modifier_set or 0)
+    if ms == 0 and ef in TERRAIN_FLAGS:
+        return f'地形：{TERRAIN_FLAGS[ef]}', 'ok'
+    if ms == 0 and ef == 0 and mod in GATE_NAMES:
+        return f'事件 gate：{GATE_NAMES[mod]}', 'ok'
+    if ef in EVENT_FLAGS:
+        lv = 'doubt' if '未实装' in EVENT_FLAGS[ef] else 'ok'
+        return f'突发事件：{EVENT_FLAGS[ef]}', lv
+    if 8000 <= ef <= 8011:
+        return f'宝箱组 {ef - 8000:02d}', 'ok'
+    if 700 <= ef <= 708:
+        return '出生点（普通图）', 'ok'
+    if 9002 == ef:
+        return '特殊地形（山顶/火山/腐败森林/隐城）必带', 'ok'
+    if 7535 == ef:
+        return '第三夜·三头犬', 'ok'
+    if 15001 <= ef <= 15005 or 15100 <= ef <= 15105:
+        return '大空洞专属', 'doubt'
+    if 12002 <= ef <= 12003:
+        return '入口/通道 flag', 'doubt'
+    if mod == 220:
+        return '四种干扰者集合（set3100）', 'ok'
+    if mod in NIGHT_MODIFIERS and ef == 0 and ms == 0:
+        return NIGHT_MODIFIERS[mod], 'unknown'
+    # 以下按「组」给注释：语义已经用 520 个种子统计确认，具体编号含义仍在查
+    if ms == 150:
+        return (f'特殊地形必带行（set150，{mod}）'), 'doubt'
+    if ms == 190:
+        return '出生点编号（set190）', 'doubt'
+    if ms == 360 and ef == 0:
+        return '宝箱变体编号（set360）', 'doubt'
+    if ms == 3700 and ef == 0:
+        return '通用 flag 抽签位（set3700，0/1100 二选一）', 'doubt'
+    if ms in (300, 310, 350):
+        return '未确认（300/310/350 组）', 'unknown'
+    if ms == 320:
+        return '2601 激活：产出 9000/9001', 'doubt'
+    if ef == 9000 or ef == 9001:
+        return '区域/地形附加 flag', 'doubt'
+    if 47000000 <= ef < 48000000:
+        return '地图实体 flag（区域/机关）', 'unknown'
+    if 1000000000 <= ef:
+        return '地图区域 flag', 'unknown'
+    return '', 'unknown'
+
 
 def _i(v, default=0) -> int:
     try:
@@ -172,6 +248,8 @@ class Plan:
     moves: list[dict] = field(default_factory=list)          # {set, old_pid, new_pid}
 
     flag_row_edits: list[dict] = field(default_factory=list)  # {pid, row_id, field, old, new}
+    flag_adds: list[dict] = field(default_factory=list)       # {pid, source_row, eventFlag, modifier, modifierSet}
+    flag_removes: list[int] = field(default_factory=list)     # flag 行 id
     area_edits: list[dict] = field(default_factory=list)
     spot_edits: list[dict] = field(default_factory=list)
 
@@ -1329,6 +1407,119 @@ class PatternModel:
             plan.area_field_edits.append({'pid': pid, 'field': k, 'old': old, 'new': v})
         if not plan.area_field_edits:
             plan.notes.append('没有实际变化')
+        return plan
+
+    # ---------------- flag 行（直接编辑 LotResultMapPatternFlag） ----------------
+
+    FLAG_EDITABLE = ('eventFlag', 'modifier', 'modifierSet')
+
+    def _flag_rows(self, p: Pattern) -> list[dict]:
+        return list(p.flags)
+
+    def _flag_conflicts(self, rows: list[dict]) -> list[str]:
+        """同一个种子内不允许出现「冲突行」：地形行/gate 行/完全重复行各只能一条。
+
+        规则来源：官方 520 个种子从来没出现过两行地形、两行 gate；
+        结果表里同 (eventFlag, modifier, modifierSet) 重复也会让引擎行为不确定。
+        """
+        errs: list[str] = []
+        terrain = [r for r in rows if _i(r.get('modifierSet')) == 0
+                   and 7600 <= _i(r.get('eventFlag')) <= 7699]
+        if len(terrain) > 1:
+            errs.append(f'这个种子已经有 {len(terrain)} 行地形 flag（只能 1 行）')
+        gate = [r for r in rows if _i(r.get('modifierSet')) == 0
+                and _i(r.get('eventFlag')) == 0 and _i(r.get('modifier')) in GATE_NAMES]
+        if len(gate) > 1:
+            errs.append(f'这个种子已经有 {len(gate)} 行事件 gate（只能 1 行）')
+        seen: dict[tuple, int] = {}
+        for r in rows:
+            k = (_i(r.get('eventFlag')), _i(r.get('modifier')), _i(r.get('modifierSet')))
+            seen[k] = seen.get(k, 0) + 1
+        dup = [k for k, n in seen.items() if n > 1]
+        if dup:
+            errs.append('重复行：' + '、'.join(f'({a},{b},{c})' for a, b, c in dup))
+        return errs
+
+    def plan_flag_field(self, pid: int, row_id: int, field: str, value) -> Plan:
+        """改一行 flag 的 eventFlag / modifier / modifierSet（patternId 不允许改）。"""
+        p = self.patterns.get(pid)
+        plan = Plan(op='flag_field', title=f'改 pid {pid} 的 flag 行 {row_id}')
+        if not p:
+            return plan.fail(f'pid {pid} 不存在')
+        if field not in self.FLAG_EDITABLE:
+            return plan.fail(f'{field} 不允许编辑（只有 {" / ".join(self.FLAG_EDITABLE)}）')
+        row = next((r for r in p.flags if int(r['_id']) == int(row_id)), None)
+        if not row:
+            return plan.fail(f'pid {pid} 里没有 flag 行 {row_id}')
+        old = _i(row.get(field))
+        new = _i(value)
+        if old == new:
+            plan.notes.append('没有实际变化')
+            return plan
+
+        trial = [{**r, field: new} if int(r['_id']) == int(row_id) else r for r in p.flags]
+        errs = self._flag_conflicts(trial)
+        for e in errs:
+            plan.fail(e)
+
+        trow = next(r for r in trial if int(r['_id']) == int(row_id))
+        trial_ef = _i(trow.get('eventFlag'))
+        trial_mod = _i(trow.get('modifier'))
+        trial_ms = _i(trow.get('modifierSet'))
+        note, _lv = flag_note(trial_ef, trial_mod, trial_ms)
+        plan.flag_row_edits.append({'pid': pid, 'row_id': int(row_id),
+                                    'field': field, 'old': old, 'new': new})
+        plan.notes.append(f'{field}: {old} → {new}' + (f'（{note}）' if note else ''))
+        return plan
+
+    def plan_flag_add(self, pid: int, event_flag: int, modifier: int,
+                      modifier_set: int, source_row: int | None = None) -> Plan:
+        """给种子插一行 flag（自建：三个值手动填）。行 id 在应用时塞进该种子的号段。"""
+        p = self.patterns.get(pid)
+        plan = Plan(op='flag_add', title=f'给 pid {pid} 插一行 flag')
+        if not p:
+            return plan.fail(f'pid {pid} 不存在')
+        ef, mod, ms = _i(event_flag), _i(modifier), _i(modifier_set)
+        if ef < 0 or mod < 0 or ms < 0:
+            return plan.fail('eventFlag / modifier / modifierSet 不能是负数')
+        if ef == 0 and mod == 0 and ms == 0:
+            return plan.fail('三个值都是 0 的行没有意义')
+        trial = list(p.flags) + [{'eventFlag': ef, 'modifier': mod, 'modifierSet': ms}]
+        for e in self._flag_conflicts(trial):
+            plan.fail(e)
+        src = None
+        if source_row is not None:
+            src = next((int(r['_id']) for r in p.flags if int(r['_id']) == int(source_row)), None)
+            if src is None:
+                plan.warnings.append(f'模板行 {source_row} 不在这个种子里，改用第一行当模板')
+        if src is None:
+            src = int(p.flags[0]['_id']) if p.flags else None
+        if src is None:
+            plan.warnings.append('这个种子一行 flag 都没有，拿表里第一行当模板')
+        note, lv = flag_note(ef, mod, ms)
+        plan.flag_adds.append({'pid': pid, 'source_row': src,
+                               'eventFlag': ef, 'modifier': mod, 'modifierSet': ms})
+        plan.notes.append(f'新行 ({ef}, {mod}, {ms})' + (f'（{note}）' if note else ''))
+        if not note:
+            plan.warnings.append('这一行的语义还没确认，保存前请再核对一次')
+        return plan
+
+    def plan_flag_remove(self, pid: int, row_id: int) -> Plan:
+        p = self.patterns.get(pid)
+        plan = Plan(op='flag_remove', title=f'删掉 pid {pid} 的 flag 行 {row_id}')
+        if not p:
+            return plan.fail(f'pid {pid} 不存在')
+        row = next((r for r in p.flags if int(r['_id']) == int(row_id)), None)
+        if not row:
+            return plan.fail(f'pid {pid} 里没有 flag 行 {row_id}')
+        ef, mod, ms = _i(row.get('eventFlag')), _i(row.get('modifier')), _i(row.get('modifierSet'))
+        if ms == 0 and ef in TERRAIN_FLAGS:
+            plan.warnings.append('这是地形 flag 行，删掉后这个种子在游戏里可能异常')
+        if len(p.flags) <= 1:
+            plan.warnings.append('这是这个种子最后一行 flag，删完种子会缺关键行')
+        note, _lv = flag_note(ef, mod, ms)
+        plan.flag_removes.append(int(row_id))
+        plan.notes.append(f'删掉 ({ef}, {mod}, {ms})' + (f'（{note}）' if note else ''))
         return plan
 
     @staticmethod
