@@ -30,9 +30,9 @@ LotResultMapPatternFlag: unknown_0, patternId, modifierSet, modifier, eventFlag,
 
 | 三元组 | 条数 | 判断 |
 |---|---|---|
-| `(7535, 0, 99999)` | 40 | 7535 在 base 里**根本没有**；`99999` 只出现在这里 → 哨兵值，特殊含义 |
+| `(7535, 0, 99999)` | 40 | 7535 = Day 3 night boss_Cerberus；99999 是第三夜专用哨兵族 |
 | `(7720, 801, 530)` `(7700, 800, 530)` `(7727, 801, 530)` `(7705, 801, 3140)` | 10 | base 里这些 flag 的对应 set 是 505/3000/3080/3040…；530/3140 是**别的 flag** 的槽 → 跨族借用，或表本身有小矛盾 |
-| `(1046400230, 140, 0)` `(1038400230, 140, 0)` | 3 | `0x3E5…`，正常 flag 只有 7xxx/8xxx → 疑似脏数据 |
+| `(1046400230, 140, 0)` `(1038400230, 140, 0)` | 3 | 不是脏数据：`1xxxxxxx` 段是地图区域/实体 flag（见 §2.5(5)） |
 | 合计 | 54 | |
 
 ## 三、结构规律（这是重点）
@@ -43,7 +43,7 @@ LotResultMapPatternFlag: unknown_0, patternId, modifierSet, modifier, eventFlag,
 - 因此每个 pid 的行数 = 它涉及的槽位数，实测 **9 ~ 13 行**，中位数 11
 
 `modifierSet = 0` 的两行：
-1. 一行带「地图类型」flag（`7600` Cataclysm / `7601` Mountaintops / `7602` Crater / `7603` Rotted Woods / `7605` Noklateo）
+1. 一行带「地图类型」flag（`7600` Cataclysm / `7601` Mountaintop / `7602` The Crater / `7603` Rotted Woods / `7605` Shrouded City / `7604` Great Hollow）
 2. 一行是普通 modifier（如 `180`），`eventFlag = 0`
 
 ### 举例：patternId 0 的 12 行
@@ -87,11 +87,12 @@ LotResultMapPatternFlag: unknown_0, patternId, modifierSet, modifier, eventFlag,
 
 1. **新建种子最稳的做法**：照抄模板 pid 的那 9–13 行，只改 `patternId / patternSetId / targetBoss / rareMap` —— 天然合法，不用懂每条什么意思。
 2. **想换事件**：在 base 里找**同 `modifierSet`** 的另一条，整条三元组替换，等于「重新抽一次」。不能只改 eventFlag 不改 modifier/modifierSet。
-3. **校验规则**：新种子的每行三元组必须在 base 里存在；例外白名单 = `7535/99999`（哨兵）、`0x3E5…`（脏数据）。
+3. **校验规则**：新种子的每行三元组必须在 base 里存在；例外白名单 = `7535/99999`（哨兵）、`1xxxxxxx` 段地图区域/实体 flag（合法，非脏数据）。
 4. `modifierSet = 0` 的双行结构要保留：一行地图类型 flag、一行普通 modifier。
 
 ## 待确认
 
-- `7535` + `modifierSet 99999` 到底是什么（只出现在 boss 0 的 40 个 pid 里）？
-- `0x3E5…` 两条大数 flag 是脏数据还是位域？
-- 跨族借用的 10 条（530 / 3140）是「合法特例」还是表里的错？
+- ~~`7535` + `modifierSet 99999` 是什么~~ → **已解**：`7535` = `Day 3 night boss_Cerberus`，40 个 pid 的第三夜 BOSS 是三头犬，用 `modifierSet=99999` 作为独立哨兵族。
+- ~~`0x3E5…` 两条大数 flag 是脏数据还是位域~~ → **已解**：不是脏数据。`1xxxxxxx` 段是地图区域/实体 flag（如 `1044380230` = `Frenzy area_m604438`，疯狂地带区域）。
+- 跨族借用的 10 条（530 / 3140）是「合法特例」还是表里的错。
+- flag 全语义见 `FLAG调研总结.md` §2.5（Smithbox 别名字典）。
