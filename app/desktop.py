@@ -44,14 +44,22 @@ def main():
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
-    icon = ROOT / 'assets' / 'icon' / 'pin' / '42010.png'
-    win = webview.create_window(
+    # 窗口图标必须是真 .ico（pywebview 在 Windows 上把 icon 交给 .NET Icon 解析，
+    # 传 png 会抛 System.ArgumentException: 参数“picture”必须是可用作 Icon 的图片）。
+    icon = ROOT / 'assets' / 'icon' / 'app.ico'
+    webview.create_window(
         'NR 地图种子编辑器',
         f'http://127.0.0.1:{port}/',
         width=1440, height=900, min_size=(1100, 700),
         confirm_close=True,
     )
-    webview.start(icon=str(icon) if icon.exists() else None)
+    if icon.exists():
+        try:
+            webview.start(icon=str(icon))
+        except Exception:            # 图标坏了也不能挡住启动
+            webview.start()
+    else:
+        webview.start()
 
     srv.shutdown()
     srv.server_close()
