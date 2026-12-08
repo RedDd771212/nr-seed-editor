@@ -1739,6 +1739,12 @@ class PatternModel:
             plan.notes.append(f'新增事件行 ({ef_n}, {nmod}, {ms})（{NIGHT_MODIFIERS[nmod]}）')
 
         # 3) 四种干扰者要带 set3100 集合行（modifier 220）
+        if not meta.get('set3100'):
+            # 从干扰者事件切走：把 (0, 220, 3100) 集合行一起清掉
+            for r in [x for x in rows if _i(x.get('modifierSet')) == 3100]:
+                removes.append(int(r['_id']))
+                rows.remove(r)
+                plan.notes.append('去掉旧 set3100 行 (0, 220, 3100)')
         if meta.get('set3100'):
             have = [r for r in rows if _i(r.get('modifierSet')) == 3100]
             if not have:

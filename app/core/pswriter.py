@@ -486,12 +486,21 @@ def _shift_ids_from(t, nid: int) -> None:
     t.dirty = True
 
 
-def _flag_block_id(t, pid: int) -> int:
-    """新 flag 行的 id：塞进这个种子自己的号段 —— 取段末 +1；
-    该号已经被下一段占了（官方表里 518/520 个种子都是紧挨着的），
-    就把后面所有行 id 顺延 +1，让新行落在段内。"""
-    ids = _row_ids_of(t, pid)
-    nid = (max(ids) + 1) if ids else t.new_id()
+def _flag_block_id(t, pid: int, avoid=frozenset()) -> int:
+    """新 flag 行的 id：塞进这个种子自己的号段。
+
+    - 段内有空号（比如刚删掉的事件行、或官方表里本来就有的空位）优先填，保证段内连续；
+    - 没有空号就取段末 +1；该号被下一段占了就把后面所有行 id 顺延 +1；
+    - avoid 里是本批要删掉的行，不能复用（否则「删除校验」会误判成没删掉）。
+    """
+    ids = sorted(_row_ids_of(t, pid))
+    if ids:
+        for cand in range(min(ids), max(ids) + 1):
+            if cand not in t.data and cand not in avoid:
+                return cand
+        nid = max(ids) + 1
+    else:
+        nid = t.new_id()
     if nid in t.data:
         _shift_ids_from(t, nid)
     return nid
@@ -512,7 +521,7 @@ def _apply_flag_row_edits(plan, tables: dict):
         src = add.get('source_row')
         if src is None or src not in t.data:
             src = next(iter(t.data))          # 兜底：拿表里第一行当模板
-        nid = _flag_block_id(t, add['pid'])
+        nid = _flag_block_id(t, add['pid'], avoid=frozenset(getattr(plan, 'flag_removes', [])))
         t.add(nid, bytearray(t.data[src]), f"p{add['pid']}_flag")
         t.set_field(nid, 'patternId', add['pid'])
         t.set_field(nid, 'eventFlag', add['eventFlag'])
