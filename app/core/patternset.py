@@ -1448,6 +1448,8 @@ class PatternModel:
             if old == v:
                 continue
             plan.area_field_edits.append({'pid': pid, 'field': k, 'old': old, 'new': v})
+        for e in plan.area_field_edits:
+            plan.notes.append(f'{e["field"]}: {e["old"]} → {e["new"]}')
         if not plan.area_field_edits:
             plan.notes.append('没有实际变化')
         return plan

@@ -852,7 +852,7 @@ function renderTabs() {
   const counts = {
     spots: (info.spots || []).length,
     area: ((pa.playArea1 ? 1 : 0) + (pa.playArea2 ? 1 : 0)) + '/2',
-    night: ((pa.bossId1 ? 1 : 0) + (pa.bossId2 ? 1 : 0)) + '/2',
+    night: ((pa.bossId1 ? 1 : 0) + (pa.bossId2 ? 1 : 0)) + '/2 · 额外' + ((pa.extraBossId1 > 0 ? 1 : 0) + (pa.extraBossId2 > 0 ? 1 : 0)) + '/2',
     flags: (info.flags || []).length,
   };
   const labels = { spots: '地点', area: '缩圈', night: '夜王', flags: 'Flag' };
@@ -930,23 +930,28 @@ function tabArea(info) {
 
 function tabNight(info) {
   const pa = info.playarea || {};
-  const slot = n => {
-    const bid = pa['bossId' + n], mod = pa['bossModifier' + n];
+  const slot = (n, extra) => {
+    const pre = extra ? 'extraBoss' : 'boss';
+    const key = (extra ? 'e' : 'b') + n;
+    const bid = pa[pre + 'Id' + n], mod = pa[pre + 'Modifier' + n];
     const opts = (T.nightBosses || []).map(b => (
       `<option value="${b.id}" data-mod="${b.modifier}"${b.id === bid ? ' selected' : ''}>`
       + `${b.id}${b.name ? ' · ' + esc(b.name) : ''} · mod ${b.modifier}</option>`
     )).join('');
+    const none = extra
+      ? `<option value=""${!bid || bid < 0 ? ' selected' : ''}>（无额外 BOSS）</option>` : '';
+    const label = (n === 1 ? '夜1' : '夜2') + (extra ? ' 额外' : '');
     return '<div class="nslot">'
-      + `<div class="frow"><label>${n} 夜</label><select class="sel sm" data-nsel="${n}">`
-      + `<option value="">（自己填）</option>${opts}</select>`
-      + `<button type="button" class="btn sm" data-applynight="${n}">应用</button></div>`
-      + `<div class="frow"><label>bossId</label><input class="inp num sm" type="number" data-nboss="${n}" value="${bid ? int(bid) : ''}">`
+      + `<div class="frow"><label>${label}</label><select class="sel sm" data-nsel="${key}">`
+      + `<option value="">（自己填）</option>${none}${opts}</select>`
+      + `<button type="button" class="btn sm" data-applynight="${key}">应用</button></div>`
+      + `<div class="frow"><label>bossId</label><input class="inp num sm" type="number" data-nboss="${key}" value="${bid > 0 ? int(bid) : ''}">`
       + '<label style="flex:0 0 auto">modifier</label>'
-      + `<input class="inp num sm" type="number" data-nmod="${n}" value="${mod != null ? int(mod) : ''}"></div>`
+      + `<input class="inp num sm" type="number" data-nmod="${key}" value="${mod > 0 ? int(mod) : ''}"></div>`
       + '</div>';
   };
-  return '<div class="form">' + slot(1) + slot(2)
-    + '<div class="hint">选下拉会自动带出 modifier；也可以直接填 bossId 与 modifier，再点「应用」。</div></div>';
+  return '<div class="form">' + slot(1, false) + slot(1, true) + slot(2, false) + slot(2, true)
+    + '<div class="hint">选下拉会自动带出 modifier；额外 BOSS 留空 = -1（这一夜只打一只）。「应用」只写 LotResultPlayAreaParam。</div></div>';
 }
 
 function flagLevelBadge(level) {
@@ -1217,15 +1222,25 @@ function applyArea(key, id) {
     `已设 ${key === 'pa1' ? '1' : '2'} 缩 → ${areaText(id)}`));
 }
 
-function applyNight(n) {
+function applyNight(key) {
   if (!T || T.selPid == null) return;
-  const bid = int(q(`[data-nboss="${n}"]`, $('rBody')).value);
-  const mod = int(q(`[data-nmod="${n}"]`, $('rBody')).value);
-  if (!bid) { toast('bossId 不能为空', 'warn'); return; }
+  const extra = key[0] === 'e';
+  const n = int(key.slice(1));
+  const pre = extra ? 'extraBoss' : 'boss';
+  const bid = int(q(`[data-nboss="${key}"]`, $('rBody')).value);
+  const mod = int(q(`[data-nmod="${key}"]`, $('rBody')).value);
+  if (!bid) {
+    if (!extra) { toast('bossId 不能为空', 'warn'); return; }
+    // 额外 BOSS 留空 = 取消（-1 / 0）
+    guard(null, () => applyOp('playarea', { pid: T.selPid, fields: { [pre + 'Id' + n]: -1, [pre + 'Modifier' + n]: 0 } },
+      `已清${n} 夜额外 BOSS`));
+    return;
+  }
   const fields = {};
-  fields['bossId' + n] = bid;
-  fields['bossModifier' + n] = mod;
-  guard(null, () => applyOp('playarea', { pid: T.selPid, fields }, `已设 ${n} 夜 → ${bossText(bid)}`));
+  fields[pre + 'Id' + n] = bid;
+  fields[pre + 'Modifier' + n] = mod;
+  const nm = (extra ? (n === 1 ? '夜1 额外' : '夜2 额外') : (n === 1 ? '夜1' : '夜2'));
+  guard(null, () => applyOp('playarea', { pid: T.selPid, fields }, `已设 ${nm} → ${bossText(bid)}`));
 }
 
 $('rBody').addEventListener('click', ev => {
@@ -1280,11 +1295,11 @@ $('rBody').addEventListener('change', ev => {
   if (t.id === 'evNight') { EV_NIGHT = t.value; renderTabBody(); return; }
   if (t.id === 'evOfficial') { EV_OFFICIAL = !!t.checked; return; }
   if (t.dataset && t.dataset.nsel) {
-    const n = int(t.dataset.nsel);
+    const key = t.dataset.nsel;
     const opt = t.selectedOptions[0];
     const bid = int(t.value);
-    q(`[data-nboss="${n}"]`, $('rBody')).value = bid || '';
-    q(`[data-nmod="${n}"]`, $('rBody')).value = (bid && opt && opt.dataset.mod != null) ? int(opt.dataset.mod) : '';
+    q(`[data-nboss="${key}"]`, $('rBody')).value = bid > 0 ? bid : '';
+    q(`[data-nmod="${key}"]`, $('rBody')).value = (bid > 0 && opt && opt.dataset.mod != null) ? int(opt.dataset.mod) : '';
     return;
   }
   if (t.dataset && t.dataset.var) commitVar(t);
@@ -1296,8 +1311,8 @@ $('rBody').addEventListener('keydown', ev => {
   const t = ev.target;
   if (t.dataset && t.dataset.var) { commitVar(t); return; }
   if (t.dataset && t.dataset.ff) { commitFlagField(t); return; }
-  if (t.dataset && t.dataset.nboss) applyNight(int(t.dataset.nboss));
-  else if (t.dataset && t.dataset.nmod) applyNight(int(t.dataset.nmod));
+  if (t.dataset && t.dataset.nboss) applyNight(t.dataset.nboss);
+  else if (t.dataset && t.dataset.nmod) applyNight(t.dataset.nmod);
 });
 
 /* 缩圈候选悬停 → 地图虚线预演 */
