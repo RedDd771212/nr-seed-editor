@@ -775,6 +775,8 @@ def _tree() -> dict:
         'eventPresets': event_preset_meta(),
         'slotTiles': {str(k): v for k, v in sorted(SLOT_TILES.items())},
         'slotTileByAttach': {str(v): k for k, v in sorted(SLOT_TILES.items())},
+        # 每个事件官方出过的「位置」：{事件 key: {attach 基号(str): 槽 tile}}；孪生 ±2000 已合并
+        'evSlots': {k: {str(a): t for a, t in sorted(v.items())} for k, v in m.event_slots().items()},
         'officialSpots': {k: len(v) for k, v in (m.official_spot_blocks() or {}).items()},
         'flagLegend': {
             'terrain': {str(k): v for k, v in sorted(TERRAIN_FLAGS.items())},
@@ -880,8 +882,10 @@ def _plan(op: str, args: dict):
         return m.plan_flag_remove(int(args['pid']), int(args['row']))
     if op == 'event_preset':
         spot = None
-        if args.get('attachId') and args.get('tile'):
-            spot = {'attachId': int(args['attachId']), 'tile': int(args['tile'])}
+        if args.get('attachId'):
+            spot = {'attachId': int(args['attachId'])}
+            if args.get('tile'):
+                spot['tile'] = int(args['tile'])
         return m.plan_event_preset(int(args['pid']), str(args['event']),
                                    night=str(args.get('night') or 'first'),
                                    spot=spot, official=bool(args.get('official')))

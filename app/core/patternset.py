@@ -96,9 +96,6 @@ NIGHT_MODIFIERS = {800: '第一夜', 801: '第二夜'}
 EVENT_PRESETS = {
     'mausoleum': {'name': '行走灵庙', 'gate': 210, 'ms': 3020, 'flags': (7702, 7722), 'spot': 'slot'},
     'meteor': {'name': '陨石坠落', 'gate': 200, 'ms': 3010, 'flags': (7701, 7721), 'spot': 'slot'},
-    'tower': {'name': '魔法师塔', 'gate': 230, 'ms': 3090, 'flags': (7706, 7726), 'spot': 'tower',
-              'tile': 4090,   # 4090 = Sorcerer's Rise B（古代魔法师塔）；7/7 个魔法塔种子都有，别处 0
-              'unimplemented': True},   # 7706/7726 在事件脚本里 0 引用
     'bossrush': {'name': '夜晚BOSS连战', 'gate': 120, 'ms': 3000, 'flags': (7700, 7720), 'spot': 'none'},
     'horde': {'name': '敌群大量出现', 'gate': 180, 'ms': 3030, 'flags': (7704, 7724), 'spot': 'official'},
     'frenzy': {'name': '癫火塔', 'gate': 140, 'ms': 3080, 'flags': (7707, 7727), 'spot': 'none'},
@@ -1570,6 +1567,30 @@ class PatternModel:
         return plan
 
     # ------------------------------------------------------------ 事件预设
+    def event_slots(self) -> dict:
+        """事件 key → {attach 基号: 槽 tile}，只包含官方该事件真实出现过的位置。
+
+        位置按 attach 的 ±2000 孪生合并（2106 与 106 是同一处）；同一位置官方有多种写法时取最先出现的。
+        """
+        if getattr(self, '_ev_slots', None) is None:
+            out: dict[str, dict[int, int]] = {}
+            for pt in self.patterns.values():
+                rows = pt.flags
+                ms = next((_i(r.get('modifierSet')) for r in rows
+                           if _i(r.get('modifierSet')) in EVENT_MS), 0)
+                key = next((k for k, v in EVENT_PRESETS.items() if v['ms'] == ms), None)
+                if not key:
+                    continue
+                d = out.setdefault(key, {})
+                for sp in pt.spots:
+                    a, t = _i(sp.get('attachId')), _i(sp.get('smallBaseMapId'))
+                    if not (a and 2000 <= t <= 2199):
+                        continue
+                    base = a - 2000 if a >= 2000 else a
+                    d.setdefault(base, t)
+            self._ev_slots = out
+        return self._ev_slots
+
     def _gate_mod(self, p: Pattern) -> int:
         for r in p.flags:
             if _i(r.get('modifierSet')) == 0 and _i(r.get('modifier')) in GATE_NAMES:
@@ -1691,7 +1712,7 @@ class PatternModel:
             for r in olds:
                 note, _lv = flag_note(_i(r.get('eventFlag')), _i(r.get('modifier')), _i(r.get('modifierSet')))
                 parts.append(f"行 {int(r['_id'])}（{note or '事件行'}）")
-            plan.warnings.append(f'这个种子已经有 {"、".join(parts)}；这次保留它、再装「{meta["name"]}」，新行插在最前面，旧 gate 型号不变')
+            plan.warnings.append(f'这个种子已经有 {"、".join(parts)}；这次保留它、再装「{meta["name"]}」，gate 行照官方放前面、事件行放尾部，旧 gate 型号不变')
 
         # 1) gate 行：共存时保留旧 gate（如 200），新事件的 gate 型号另起一行插在其后
         gate_flag = int(meta.get('gateFlag') or 0)
@@ -1768,12 +1789,9 @@ class PatternModel:
             rows.append({'eventFlag': ef_n, 'modifier': nmod, 'modifierSet': ms})
             add = {'pid': pid, 'source_row': int(p.flags[0]['_id']) if p.flags else None,
                    'eventFlag': ef_n, 'modifier': nmod, 'modifierSet': ms}
-            if new_gate:
-                add['after_prev_add'] = True           # 紧跟刚插入的 gate 行
-            elif last_gate is not None:
-                add['insert_after'] = last_gate        # 插在 gate 后面（前面）
+            add['before_tail'] = True                  # 官方样式：事件行靠后，放 3700/99999 之前
             adds.append(add)
-            where = '紧跟新 gate' if new_gate else '插在 gate 后面'
+            where = '放在尾部（3700 之前）'
             plan.notes.append(f'新增事件行 ({ef_n}, {nmod}, {ms})（{NIGHT_MODIFIERS[nmod]}，{where}）')
 
         # 3) 四种干扰者要带 set3100 集合行（modifier 220）
@@ -1799,13 +1817,21 @@ class PatternModel:
 
         # 4) 点位
         pts: list[tuple[int, int]] = []
-        # 槽 = 把种子里已有的建筑换成 20xx（替换，不是新增）；所以玩家选的点必须是这个种子已有的点位
-        if spot and meta['spot'] in ('slot', 'tower'):
+        # 槽 = 把种子里已有的建筑换成官方该事件用过的槽；位置必须「官方出过这个事件」
+        if spot and meta['spot'] == 'slot':
             aid = _i(spot.get('attachId'))
             have = {_i(r.get('attachId')) for r in p.spots}
             if aid not in have:
                 plan.fail(f'这个种子没有 attach {aid} 这个点；槽是「替换已有建筑」，只能选这个种子里已经有的点位')
                 return plan
+            base = aid - 2000 if aid >= 2000 else aid
+            allowed = self.event_slots().get(event) or {}
+            if base not in allowed:
+                plan.fail(f'这个位置官方从没出过「{meta["name"]}」；只有官方出过该事件的位置才能放'
+                          f'（可用位置：{"、".join(map(str, sorted(allowed)))}）')
+                return plan
+            spot = {'attachId': aid, 'tile': allowed[base]}
+            plan.notes.append(f'位置 {base} 官方出过{meta["name"]}，按官方写 tile {allowed[base]}')
         if official:
             if meta['spot'] != 'official':
                 plan.warnings.append(f'「{meta["name"]}」官方种子没有专属点位段，照抄不会加点')
@@ -1814,14 +1840,11 @@ class PatternModel:
                 plan.notes.append(f'照抄官方 {len(pts)} 个点位：' + '、'.join(str(a) for a, _t in pts))
         if spot:
             a, t = _i(spot.get('attachId')), _i(spot.get('tile'))
-            if meta['spot'] == 'tower':
-                t = int(meta.get('tile') or 4090)   # 魔法塔：把点写成塔本体 4090
             pts.append((a, t))
-            if meta['spot'] == 'slot':
-                if t not in SLOT_TILES:
-                    plan.warnings.append(f'tile {t} 不在官方 14 个槽位里（{"/".join(map(str, SLOT_TILES))}），'
-                                         f'写进去可能不是「槽」')
-                else:
+            if meta['spot'] == 'slot' and t not in SLOT_TILES:
+                plan.warnings.append(f'tile {t} 不在官方 14 个槽位里（{"/".join(map(str, SLOT_TILES))}），'
+                                     f'写进去可能不是「槽」')
+            elif meta['spot'] == 'slot':
                     canon = SLOT_TILES[t]
                     if canon != a and canon % 2000 != a % 2000:
                         plan.warnings.append(f'官方把 tile {t} 只配在 attach {canon} 上'
@@ -1829,7 +1852,7 @@ class PatternModel:
         if meta.get('unimplemented'):
             plan.warnings.append(f'「{meta["name"]}」的事件 flag 在事件脚本里没有被引用，'
                                  f'游戏里可能不生效（官方也没有任何种子用它）')
-        if not pts and meta['spot'] in ('slot', 'tower'):
+        if not pts and meta['spot'] == 'slot':
             plan.warnings.append('这类事件需要位置：还没选点，套用后只有 gate + 事件行（可以之后再点地图加槽）')
         seen = set()
         for a, t in pts:

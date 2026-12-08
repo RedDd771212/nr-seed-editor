@@ -528,7 +528,10 @@ def _apply_flag_row_edits(plan, tables: dict):
             src = next(iter(t.data))          # 兜底：拿表里第一行当模板
         # 落点：最前 / 紧跟刚插的行 / 指定行之后 / 默认塞进本种子号段
         ids = sorted(r for r in t.data if t.field(r, 'patternId') == add['pid'])
-        if add.get('at_front') and ids:
+        if add.get('before_tail') and ids:
+            tail = [r for r in ids if (t.field(r, 'modifierSet') or 0) in (3700, 99999)]
+            nid = min(tail) if tail else _flag_block_id(t, add['pid'], avoid=avoid)
+        elif add.get('at_front') and ids:
             terr = [r for r in ids if 7600 <= (t.field(r, 'eventFlag') or 0) <= 7699]
             nid = (terr[-1] + 1) if terr else ids[0]
         elif add.get('after_prev_add') and prev_added is not None:

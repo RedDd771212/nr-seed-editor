@@ -403,34 +403,21 @@ cv.addEventListener('click', ev => {
   if (!T || !T.ok) return;
   const [x, y] = evPos(ev);
   if (EV_PICK_MODE) {
-    // 事件预设的「在地图上点一个点」：点了就算选中，再按类别决定写什么 tile
-    // 优先用鼠标底下的地点行（attach 是确定的），没有再退回最近的锚点
+    // 事件预设的「在地图上点一个点」：只认「官方出过这个事件的位置」（同位置不同 attach 都算）
     const hit = nearestCircle(x, y);
     if (!hit) { toast('只能点这个种子已有的点位：槽是替换已有建筑，不是新增', 'warn'); return; }
-    const a = { attachId: hit.spot.attachId };
     EV_PICK_MODE = false;
     drawOverlay();
     const m = evMeta()[EV_SEL] || {};
-    if (m.spot === 'tower') {
-      // 魔法塔：点在哪就写 4090（古代魔法师塔本体），不用再选建筑
-      EV_PICK = { attachId: a.attachId, tile: int(m.tile || 4090), name: '古代魔法师塔' };
+    const tile = evAllowedTile(hit.spot.attachId);
+    if (!tile) {
+      toast('这个位置官方没出过「' + (m.name || '这个事件') + '」；只能选官方出过的位置', 'warn');
       renderTabBody();
-      toast('已选 attach ' + a.attachId + '（会写成魔法塔 4090）', 'ok');
       return;
     }
-    // 其余「需要位置」的事件：官方只认 14 个槽 tile；能对上就自动选，对不上再让用户挑
-    const canon = int(((T && T.slotTileByAttach) || {})[a.attachId]);
-    if (canon) {
-      EV_PICK = { attachId: a.attachId, tile: canon, name: '槽 ' + canon };
-      renderTabBody();
-      toast('已选 attach ' + a.attachId + ' → 槽 tile ' + canon, 'ok');
-      return;
-    }
-    PICK = {
-      kind: 'event', attachId: a.attachId, tiles: slotTileOptions(),
-      title: 'attach ' + a.attachId + '：官方没有给这个点配槽，挑一个槽 tile',
-    };
-    renderPicker();
+    EV_PICK = { attachId: hit.spot.attachId, tile: tile, name: '槽 ' + tile };
+    renderTabBody();
+    toast('已选 attach ' + hit.spot.attachId + ' → 官方槽 tile ' + tile, 'ok');
     return;
   }
   const c = nearestCircle(x, y);
@@ -438,17 +425,16 @@ cv.addEventListener('click', ev => {
   SEL = { kind: 'spot', row: c.spot.row };         // 点地点：只高亮 + 右栏定位
   // 面板里正选着「需要位置」的事件时，点哪个点就等于把事件位置选在哪个点（和点选按钮一致）
   const em = evMeta()[EV_SEL];
-  if (em && (em.spot === 'slot' || em.spot === 'tower') && c.spot.attachId) {
-    const canon = int(((T && T.slotTileByAttach) || {})[c.spot.attachId]);
-    const tile = em.spot === 'tower' ? int(em.tile || 4090) : canon;
+  if (em && em.spot === 'slot' && c.spot.attachId) {
+    const tile = evAllowedTile(c.spot.attachId);
     if (tile) {
-      EV_PICK = { attachId: c.spot.attachId, tile: tile, name: em.spot === 'tower' ? '古代魔法师塔' : '槽 ' + tile };
+      EV_PICK = { attachId: c.spot.attachId, tile: tile, name: '槽 ' + tile };
       renderTabBody();
-      toast('事件位置已选 attach ' + c.spot.attachId + ' → tile ' + tile, 'ok');
+      toast('事件位置已选 attach ' + c.spot.attachId + ' → 官方槽 tile ' + tile, 'ok');
     } else {
       EV_PICK = null;
       renderTabBody();
-      toast('这个点官方没有配槽，请点「在地图上点一个点」后挑槽', 'warn');
+      toast('这个位置官方没出过「' + (em.name || '这个事件') + '」，不能放', 'warn');
     }
   }
   drawOverlay();
@@ -495,6 +481,22 @@ function closePicker() {
   const box = $('picker');
   box.hidden = true;
   box.innerHTML = '';
+}
+
+function evAllowedTile(attachId) {
+  // 该事件在「这个位置」官方用过的槽 tile（位置按 attach 的 ±2000 孪生合并）；没有 → 0
+  const meta = evMeta()[EV_SEL] || {};
+  if (meta.spot !== 'slot') return 0;
+  const slots = ((T && T.evSlots) || {})[EV_SEL] || {};
+  const a = int(attachId);
+  const base = a >= 2000 ? a - 2000 : a;
+  return int(slots[base] || 0);
+}
+
+function evSlotPositions() {
+  // 该事件官方出过的位置列表（给提示文案用）
+  const slots = ((T && T.evSlots) || {})[EV_SEL] || {};
+  return Object.keys(slots).map(Number).sort((a, b) => a - b);
 }
 
 function slotTileOptions() {
@@ -997,15 +999,13 @@ function evPresetHtml(info) {
     + esc(meta[k].name) + ' · ' + (EV_SPOT_KIND[meta[k].spot] || '')
     + (meta[k].set3100 ? ' · set3100' : '') + '</option>').join('');
   let spotHtml;
-  if (m.spot === 'slot' || m.spot === 'tower') {
+  if (m.spot === 'slot') {
+    const pos = evSlotPositions();
     spotHtml = '<button id="btnEvPick" class="btn sm" type="button">'
       + (EV_PICK ? '已选 attach ' + EV_PICK.attachId + ' / tile ' + EV_PICK.tile + '（重选）'
-                 : '在地图上点一个点')
-      + '</button><span class="hint sm">'
-      + (m.spot === 'tower'
-          ? '点已有的点位，把那个点替换成 4090（古代魔法师塔）'
-          : '点已有的点位，会把那个点替换成 20xx 槽')
-      + '</span>';
+                 : '在地图上点一个位置')
+      + '</button><span class="hint sm">只能点官方出过这个事件的位置（'
+      + (pos.length ? pos.join(' / ') : '暂无') + '），会把那个点换成对应槽</span>';
   } else if (m.spot === 'official') {
     const n = int(((T && T.officialSpots) || {})[cur]);
     spotHtml = '<label class="chk"><input type="checkbox" id="evOfficial"' + (EV_OFFICIAL ? ' checked' : '')
