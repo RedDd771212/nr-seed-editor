@@ -501,8 +501,11 @@ def _flag_block_id(t, pid: int, avoid=frozenset()) -> int:
         nid = max(ids) + 1
     else:
         nid = t.new_id()
-    if nid in t.data:
-        _shift_ids_from(t, nid)
+    while nid in t.data or nid in avoid:
+        if nid in t.data:
+            _shift_ids_from(t, nid)   # 该号被下一段占了：整段顺延，腾出这个号
+        else:
+            nid += 1                  # 本批要删掉的行号不复用（否则删除校验误判）
     return nid
 
 
