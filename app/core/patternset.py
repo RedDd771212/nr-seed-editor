@@ -1704,7 +1704,16 @@ class PatternModel:
                          'eventFlag': gate_flag, 'modifier': meta['gate'], 'modifierSet': 0})
             plan.notes.append(f'新增 gate 行 ({gate_flag}, {meta["gate"]}, 0)（{GATE_NAMES[meta["gate"]]}）')
 
-        # 1.5) 先清掉别的事件行（一个种子只挂一个事件）
+        # 1.5) 已有别的事件：按主人要求不自动替换，只提醒（玩家自己到 Flag 页签删旧行）
+        olds = [r for r in rows if _i(r.get('modifierSet')) in EVENT_MS
+                and _i(r.get('modifierSet')) != ms]
+        if olds and nmod is not None:
+            parts = []
+            for r in olds:
+                note, _lv = flag_note(_i(r.get('eventFlag')), _i(r.get('modifier')), _i(r.get('modifierSet')))
+                parts.append(f"行 {int(r['_id'])}（{note or '事件行'}）")
+            plan.fail(f'这个种子已经有别的事件：{"、".join(parts)}。预设不会自动替换——先在 Flag 页签删掉这些行，再套「{meta["name"]}」')
+            return plan
         for r in list(rows):
             m2 = _i(r.get('modifierSet'))
             if m2 in EVENT_MS and m2 != ms:
