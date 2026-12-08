@@ -377,6 +377,21 @@ function drawOverlay() {
   if (!T || !T.ok || !T.map) return;
   drawCircles();
   drawAreaMarkers();
+  // 已选的事件位置用橙色十字圈标出来，避免「以为点了 A 其实是 B」
+  if (EV_PICK && T.anchors && T.map) {
+    const a = T.anchors.find(k => int(k.attachId) === int(EV_PICK.attachId));
+    if (a && a.world) {
+      const px = a.world[0] - T.map.ox, py = T.map.oz - a.world[1];
+      hctx.save();
+      hctx.strokeStyle = '#ff9d3c'; hctx.lineWidth = 2.5;
+      hctx.beginPath(); hctx.arc(px, py, 11, 0, Math.PI * 2); hctx.stroke();
+      hctx.beginPath(); hctx.moveTo(px - 16, py); hctx.lineTo(px + 16, py);
+      hctx.moveTo(px, py - 16); hctx.lineTo(px, py + 16); hctx.stroke();
+      hctx.fillStyle = '#ff9d3c'; hctx.font = '12px sans-serif';
+      hctx.fillText('事件位置 ' + int(EV_PICK.attachId), px + 14, py - 14);
+      hctx.restore();
+    }
+  }
 }
 
 function evPos(ev) {
@@ -389,7 +404,9 @@ cv.addEventListener('click', ev => {
   const [x, y] = evPos(ev);
   if (EV_PICK_MODE) {
     // 事件预设的「在地图上点一个点」：点了就算选中，再按类别决定写什么 tile
-    const a = nearestAnchor(x, y);
+    // 优先用鼠标底下的地点行（attach 是确定的），没有再退回最近的锚点
+    const hit = nearestCircle(x, y);
+    const a = hit ? { attachId: hit.spot.attachId } : nearestAnchor(x, y);
     if (!a) { toast('没点中点位，再点一次', 'warn'); return; }
     EV_PICK_MODE = false;
     drawOverlay();
@@ -419,6 +436,21 @@ cv.addEventListener('click', ev => {
   const c = nearestCircle(x, y);
   if (!c) { SEL = null; drawOverlay(); closePicker(); return; }
   SEL = { kind: 'spot', row: c.spot.row };         // 点地点：只高亮 + 右栏定位
+  // 面板里正选着「需要位置」的事件时，点哪个点就等于把事件位置选在哪个点（和点选按钮一致）
+  const em = evMeta()[EV_SEL];
+  if (em && (em.spot === 'slot' || em.spot === 'tower') && c.spot.attachId) {
+    const canon = int(((T && T.slotTileByAttach) || {})[c.spot.attachId]);
+    const tile = em.spot === 'tower' ? int(em.tile || 4090) : canon;
+    if (tile) {
+      EV_PICK = { attachId: c.spot.attachId, tile: tile, name: em.spot === 'tower' ? '古代魔法师塔' : '槽 ' + tile };
+      renderTabBody();
+      toast('事件位置已选 attach ' + c.spot.attachId + ' → tile ' + tile, 'ok');
+    } else {
+      EV_PICK = null;
+      renderTabBody();
+      toast('这个点官方没有配槽，请点「在地图上点一个点」后挑槽', 'warn');
+    }
+  }
   drawOverlay();
   closePicker();
   highlightSpotRow(c.spot.row);
