@@ -81,7 +81,52 @@ EVENT_FLAGS = {
     7725: '夜王干扰（夜2）', 7726: '魔法塔（未实装）', 7727: '疯狂地带（夜2）',
 }
 
+# gate 行自带的 eventFlag：四种干扰者 gate 会带 8075–8079、冰龙/安定者带 8080/8081，
+# 其余事件 gate 的 eventFlag 是 0（不能一概按 ef==0 判断 gate 行）。
+GATE_FLAGS = {600: 8077, 601: 8078, 602: 8079, 603: 8076, 604: 8075,
+              10000: 8080, 10001: 8081}
+
 NIGHT_MODIFIERS = {800: '第一夜', 801: '第二夜'}
+
+# ---------------------------------------------------------------- 事件预设
+# 位置要求（docs/事件位置清单.md §7）：
+#   slot     = 需要玩家在地图上点一个点，把那个点换成 20xx 槽
+#   none     = 不配点位，只写 gate + 事件行
+#   official = 照抄官方种子的专属点位段（§8）
+EVENT_PRESETS = {
+    'mausoleum': {'name': '行走灵庙', 'gate': 210, 'ms': 3020, 'flags': (7702, 7722), 'spot': 'slot'},
+    'meteor': {'name': '陨石坠落', 'gate': 200, 'ms': 3010, 'flags': (7701, 7721), 'spot': 'slot'},
+    'tower': {'name': '魔法师塔', 'gate': 230, 'ms': 3090, 'flags': (7706, 7726), 'spot': 'slot',
+              'unimplemented': True},   # 7706/7726 在事件脚本里 0 引用
+    'bossrush': {'name': '夜晚BOSS连战', 'gate': 120, 'ms': 3000, 'flags': (7700, 7720), 'spot': 'none'},
+    'horde': {'name': '敌群大量出现', 'gate': 180, 'ms': 3030, 'flags': (7704, 7724), 'spot': 'official'},
+    'frenzy': {'name': '癫火塔', 'gate': 140, 'ms': 3080, 'flags': (7707, 7727), 'spot': 'none'},
+    'cerberus': {'name': '三头野兽入侵', 'gate': 600, 'ms': 3120, 'flags': (7705, 7725), 'spot': 'official', 'gateFlag': 8077},
+    'margit': {'name': '恶兆王入侵', 'gate': 604, 'ms': 3040, 'flags': (7705, 7725), 'spot': 'official',
+               'set3100': True, 'gateFlag': 8075},
+    'bug': {'name': '慧心虫入侵', 'gate': 601, 'ms': 3060, 'flags': (7705, 7725), 'spot': 'official',
+            'set3100': True, 'gateFlag': 8078},
+    'goat': {'name': '山羊入侵', 'gate': 602, 'ms': 3070, 'flags': (7705, 7725), 'spot': 'official',
+             'set3100': True, 'gateFlag': 8079},
+    'omen': {'name': '征兆入侵', 'gate': 603, 'ms': 3050, 'flags': (7705, 7725), 'spot': 'official',
+             'set3100': True, 'gateFlag': 8076},
+    'icedragon': {'name': '冰龙入侵', 'gate': 10000, 'ms': 3110, 'flags': (7705, 7725), 'spot': 'official', 'gateFlag': 8080},
+    'settler': {'name': '安定者入侵', 'gate': 10001, 'ms': 3130, 'flags': (7705, 7725), 'spot': 'none', 'gateFlag': 8081},
+}
+
+# 所有事件行的 modifierSet（30xx/31xx）；套新事件时要把别的清掉，否则一个种子会挂两个事件
+EVENT_MS = {3000, 3010, 3020, 3030, 3040, 3050, 3060, 3070, 3080, 3090, 3110, 3120, 3130}
+
+# 官方种子里出现过「槽」的 14 个位置：tile → attachId（只有这些位置带槽才成立）
+SLOT_TILES = {2000: 2101, 2010: 100, 2030: 103, 2040: 104, 2050: 2106, 2060: 107, 2080: 109,
+              2090: 111, 2100: 110, 2110: 112, 2120: 113, 2130: 114, 2140: 116, 2150: 117}
+
+
+def event_preset_meta() -> dict:
+    """给前端的事件预设元数据（不含需要现算的官方点位）。"""
+    return {k: {'name': v['name'], 'gate': v['gate'], 'ms': v['ms'],
+                'spot': v['spot'], 'set3100': bool(v.get('set3100'))}
+            for k, v in EVENT_PRESETS.items()}
 
 
 def flag_note(event_flag: int, modifier: int, modifier_set: int) -> tuple[str, str]:
@@ -1428,7 +1473,7 @@ class PatternModel:
         if len(terrain) > 1:
             errs.append(f'这个种子已经有 {len(terrain)} 行地形 flag（只能 1 行）')
         gate = [r for r in rows if _i(r.get('modifierSet')) == 0
-                and _i(r.get('eventFlag')) == 0 and _i(r.get('modifier')) in GATE_NAMES]
+                and _i(r.get('modifier')) in GATE_NAMES]
         if len(gate) > 1:
             errs.append(f'这个种子已经有 {len(gate)} 行事件 gate（只能 1 行）')
         seen: dict[tuple, int] = {}
@@ -1520,6 +1565,216 @@ class PatternModel:
         note, _lv = flag_note(ef, mod, ms)
         plan.flag_removes.append(int(row_id))
         plan.notes.append(f'删掉 ({ef}, {mod}, {ms})' + (f'（{note}）' if note else ''))
+        return plan
+
+    # ------------------------------------------------------------ 事件预设
+    def _gate_mod(self, p: Pattern) -> int:
+        for r in p.flags:
+            if _i(r.get('modifierSet')) == 0 and _i(r.get('modifier')) in GATE_NAMES:
+                return _i(r.get('modifier'))
+        return 0
+
+    def official_spot_blocks(self) -> dict:
+        """事件 key → 官方专属点位段 [(attachId, tile)]。
+
+        判据（docs/事件位置清单.md §8）：这个 attach 在该事件的官方种子里 ≥50% 出现、
+        在其它事件的种子里 ≤10% 出现。tile 取这些种子里用得最多的那个。
+        """
+        cached = getattr(self, '_ev_blocks', None)
+        if cached is not None:
+            return cached
+        spot_sets = {pid: {_i(r.get('attachId')) for r in p.spots} for pid, p in self.patterns.items()}
+        gate_of: dict = {}
+        for pid, p in self.patterns.items():
+            gate_of[pid] = self._gate_mod(p)
+        tile_count: dict = {}      # gate → attach → {tile: n}
+        for pid, p in self.patterns.items():
+            g = gate_of[pid]
+            for r in p.spots:
+                a, t = _i(r.get('attachId')), _i(r.get('smallBaseMapId'))
+                if a <= 0:
+                    continue
+                d = tile_count.setdefault(g, {}).setdefault(a, {})
+                d[t] = d.get(t, 0) + 1
+        blocks = {}
+        for key, meta in EVENT_PRESETS.items():
+            g = meta['gate']
+            seeds = [pid for pid, gg in gate_of.items() if gg == g]
+            others = [pid for pid, gg in gate_of.items() if gg != g]
+            out = []
+            pick = []
+            for a in sorted(tile_count.get(g) or {}):
+                f = sum(1 for pid in seeds if a in spot_sets[pid]) / max(1, len(seeds))
+                o = sum(1 for pid in others if a in spot_sets[pid]) / max(1, len(others))
+                if f < 0.5 or o > 0.1:
+                    continue
+                pick.append(a)
+            # 点位组合是成套的：直接照抄「最像这整套」的那个官方种子，不逐点投票
+            if pick:
+                rows_of = {}
+                for pid in seeds:
+                    rows_of[pid] = {_i(r.get('attachId')): _i(r.get('smallBaseMapId'))
+                                    for r in self.patterns[pid].spots}
+                best = max(seeds, key=lambda pid: sum(1 for a in pick if a in rows_of[pid]))
+                out = [(a, rows_of[best][a]) for a in pick if a in rows_of[best]]
+                plan_src = best
+            blocks[key] = out
+        self._ev_blocks = blocks
+        return blocks
+
+    def _plan_spot_upsert(self, plan: Plan, p: Pattern, attach: int, tile: int) -> None:
+        """把 attach 这个点设成 tile：已有行就改建筑，没有就加一行（mapIndex 顺延）。"""
+        attach, tile = int(attach), int(tile)
+        if attach <= 0 or tile <= 0:
+            plan.fail(f'点位参数不合法：attach={attach} tile={tile}')
+            return
+        row = next((r for r in p.spots if _i(r.get('attachId')) == attach), None)
+        if row is not None:
+            old_tile = _i(row.get('smallBaseMapId'))
+            if old_tile == tile:
+                return
+            used = [_i(r.get('mapIndex')) for r in p.spots
+                    if _i(r.get('smallBaseMapId')) == tile and int(r['_id']) != int(row['_id'])]
+            used += [e['new'] for e in plan.spot_field_edits
+                     if e['field'] == 'mapIndex' and int(e['row_id']) != int(row['_id'])]  # 不够精确，仅防撞
+            mi = (max(used) + 1) if used else 0
+            plan.spot_field_edits.append({'row_id': int(row['_id']), 'field': 'smallBaseMapId',
+                                          'old': old_tile, 'new': tile})
+            plan.spot_field_edits.append({'row_id': int(row['_id']), 'field': 'mapIndex',
+                                          'old': _i(row.get('mapIndex')), 'new': mi})
+            plan.spot_field_edits.append({'row_id': int(row['_id']), 'field': 'variationId',
+                                          'old': _i(row.get('variationId')), 'new': 0})
+            plan.notes.append(f'点位 attach {attach}：tile {old_tile} → {tile}（mapIndex {mi}）')
+            return
+        used = [_i(r.get('mapIndex')) for r in p.spots if _i(r.get('smallBaseMapId')) == tile]
+        used += [e['mapIndex'] for e in plan.spot_adds if int(e['tile']) == tile]
+        mi = (max(used) + 1) if used else 0
+        src = int(p.spots[0]['_id']) if p.spots else None
+        plan.spot_adds.append({'pid': p.pid, 'source_row': src, 'attachId': attach,
+                               'tile': tile, 'variationId': 0, 'mapIndex': mi})
+        plan.notes.append(f'新地点 attach {attach} / tile {tile}（mapIndex {mi}）')
+
+    def plan_event_preset(self, pid: int, event: str, night: str = 'first',
+                          spot: dict | None = None, official: bool = False) -> Plan:
+        """套用事件预设：gate 行 + 事件行（夜可单独选）+ 可选点位。
+
+        - night: 'first'→800 / 'second'→801 / 'none' 或 ''→不配事件行
+        - spot: {'attachId': .., 'tile': ..} 玩家在地图上点的位置（slot 类事件的槽点）
+        - official: 照抄官方专属点位段（EVENT_PRESETS 里 spot='official' 的那些）
+        """
+        meta = EVENT_PRESETS.get(event)
+        plan = Plan(op='event_preset', title=f'pid {pid} 套用事件「{event}」')
+        if not meta:
+            return plan.fail(f'没有这个事件：{event}（可选：{" / ".join(EVENT_PRESETS)}）')
+        p = self.patterns.get(pid)
+        if not p:
+            return plan.fail(f'pid {pid} 不存在')
+        nmod = {'first': 800, 'second': 801, '': None, 'none': None, None: None}.get(
+            str(night).lower(), 'bad')
+        if nmod == 'bad':
+            return plan.fail(f'夜只能是 first / second / none，收到 {night!r}')
+        ef_n = meta['flags'][0] if nmod == 800 else meta['flags'][1] if nmod == 801 else None
+        ms = meta['ms']
+
+        rows = [dict(r) for r in p.flags]
+        adds: list[dict] = []
+        removes: list[int] = []
+
+        # 1) gate 行：已有就改 modifier，没有就加
+        gate_flag = int(meta.get('gateFlag') or 0)
+        gates = [r for r in rows if _i(r.get('modifierSet')) == 0
+                 and _i(r.get('modifier')) in GATE_NAMES]
+        if len(gates) > 1:
+            plan.fail(f'这个种子已经有 {len(gates)} 行事件 gate，先清掉再套预设')
+        elif gates:
+            g = gates[0]
+            if _i(g.get('modifier')) != meta['gate']:
+                plan.flag_row_edits.append({'pid': pid, 'row_id': int(g['_id']), 'field': 'modifier',
+                                            'old': _i(g.get('modifier')), 'new': meta['gate']})
+                g['modifier'] = meta['gate']
+            if _i(g.get('eventFlag')) != gate_flag:
+                plan.flag_row_edits.append({'pid': pid, 'row_id': int(g['_id']), 'field': 'eventFlag',
+                                            'old': _i(g.get('eventFlag')), 'new': gate_flag})
+                g['eventFlag'] = gate_flag
+            plan.notes.append(f'gate：({gate_flag}, {meta["gate"]}, 0)（{GATE_NAMES[meta["gate"]]}）')
+        else:
+            rows.append({'eventFlag': gate_flag, 'modifier': meta['gate'], 'modifierSet': 0})
+            adds.append({'pid': pid, 'source_row': int(p.flags[0]['_id']) if p.flags else None,
+                         'eventFlag': gate_flag, 'modifier': meta['gate'], 'modifierSet': 0})
+            plan.notes.append(f'新增 gate 行 ({gate_flag}, {meta["gate"]}, 0)（{GATE_NAMES[meta["gate"]]}）')
+
+        # 1.5) 先清掉别的事件行（一个种子只挂一个事件）
+        for r in list(rows):
+            m2 = _i(r.get('modifierSet'))
+            if m2 in EVENT_MS and m2 != ms:
+                removes.append(int(r['_id']))
+                rows.remove(r)
+                plan.notes.append(f'去掉旧事件行 ({_i(r.get("eventFlag"))}, {_i(r.get("modifier"))}, {m2})')
+
+        # 2) 事件行（modifierSet = meta['ms']）
+        ev_rows = [r for r in rows if _i(r.get('modifierSet')) == ms]
+        if len(ev_rows) > 1:
+            plan.fail(f'这个种子已经有 {len(ev_rows)} 行 ms={ms} 的事件行，先清掉再套预设')
+        if nmod is None:
+            for r in ev_rows:
+                removes.append(int(r['_id']))
+                rows.remove(r)
+                plan.notes.append(f'去掉事件行 ({_i(r.get("eventFlag"))}, {_i(r.get("modifier"))}, {ms})')
+            if ev_rows:
+                plan.warnings.append('没有事件行了：这个种子会退回「无事件」，只剩 gate 抽签位')
+        elif ev_rows:
+            r = ev_rows[0]
+            if _i(r.get('eventFlag')) != ef_n or _i(r.get('modifier')) != nmod:
+                plan.flag_row_edits.append({'pid': pid, 'row_id': int(r['_id']), 'field': 'eventFlag',
+                                            'old': _i(r.get('eventFlag')), 'new': ef_n})
+                plan.flag_row_edits.append({'pid': pid, 'row_id': int(r['_id']), 'field': 'modifier',
+                                            'old': _i(r.get('modifier')), 'new': nmod})
+                r['eventFlag'], r['modifier'] = ef_n, nmod
+            plan.notes.append(f'事件行 ({ef_n}, {nmod}, {ms})（{NIGHT_MODIFIERS[nmod]}）')
+        else:
+            rows.append({'eventFlag': ef_n, 'modifier': nmod, 'modifierSet': ms})
+            adds.append({'pid': pid, 'source_row': int(p.flags[0]['_id']) if p.flags else None,
+                         'eventFlag': ef_n, 'modifier': nmod, 'modifierSet': ms})
+            plan.notes.append(f'新增事件行 ({ef_n}, {nmod}, {ms})（{NIGHT_MODIFIERS[nmod]}）')
+
+        # 3) 四种干扰者要带 set3100 集合行（modifier 220）
+        if meta.get('set3100'):
+            have = [r for r in rows if _i(r.get('modifierSet')) == 3100]
+            if not have:
+                rows.append({'eventFlag': 0, 'modifier': 220, 'modifierSet': 3100})
+                adds.append({'pid': pid, 'source_row': int(p.flags[0]['_id']) if p.flags else None,
+                             'eventFlag': 0, 'modifier': 220, 'modifierSet': 3100})
+                plan.notes.append('新增 set3100 行 (0, 220, 3100)（四种干扰者集合）')
+        for e in self._flag_conflicts(rows):
+            plan.fail(e)
+        plan.flag_adds.extend(adds)
+        plan.flag_removes.extend(removes)
+
+        # 4) 点位
+        pts: list[tuple[int, int]] = []
+        if official:
+            if meta['spot'] != 'official':
+                plan.warnings.append(f'「{meta["name"]}」官方种子没有专属点位段，照抄不会加点')
+            pts = self.official_spot_blocks().get(event) or []
+            if pts:
+                plan.notes.append(f'照抄官方 {len(pts)} 个点位：' + '、'.join(str(a) for a, _t in pts))
+        if spot:
+            a, t = _i(spot.get('attachId')), _i(spot.get('tile'))
+            pts.append((a, t))
+            if meta['spot'] == 'slot' and t not in SLOT_TILES:
+                plan.warnings.append(f'tile {t} 不在官方 14 个槽位里（{"/".join(map(str, SLOT_TILES))}），'
+                                     f'写进去可能不是「槽」')
+        if meta.get('unimplemented'):
+            plan.warnings.append(f'「{meta["name"]}」的事件 flag 在事件脚本里没有被引用，'
+                                 f'游戏里可能不生效（官方也没有任何种子用它）')
+        if not pts and meta['spot'] == 'slot':
+            plan.warnings.append('这类事件需要位置：还没选点，套用后只有 gate + 事件行（可以之后再点地图加槽）')
+        seen = set()
+        for a, t in pts:
+            if (a, t) in seen:
+                continue
+            seen.add((a, t))
+            self._plan_spot_upsert(plan, p, a, t)
         return plan
 
     @staticmethod

@@ -28,6 +28,12 @@ let TAB = 'spots';         // 右栏当前 tab
 let PID_FILTER = '';
 let FILTER_BIN = null;     // 夜王筛选下拉已按哪个 bin 填过
 let LAST_SEL_PID = null;
+/* 事件预设状态 */
+let EV_SEL = null;          // 当前事件 key
+let EV_NIGHT = null;        // first / second / none
+let EV_OFFICIAL = false;    // 照抄官方点位
+let EV_PICK = null;         // {attachId, tile, name} 玩家在地图上点的位置
+let EV_PICK_MODE = false;   // 地图点选模式
 
 /* ============================================================
    基础：请求 / toast / 忙碌 / 弹窗
@@ -280,6 +286,15 @@ function isSel(c) {
 
 function drawCircles() {
   const PI2 = Math.PI * 2;
+  if (EV_PICK_MODE && T && T.ok && T.map) {
+    const ox = T.map.ox, oz = T.map.oz;
+    for (const a of (T.anchors || [])) {
+      if (!a.world) continue;
+      hctx.strokeStyle = 'rgba(120,200,255,.30)';
+      hctx.lineWidth = 1;
+      hctx.beginPath(); hctx.arc(a.world[0] - ox, oz - a.world[1], 5, 0, PI2); hctx.stroke();
+    }
+  }
   for (const c of CIRCLES) {                    // 只画地点圈
     if (c.kind !== 'spot') continue;
     const sel = isSel(c), hov = HOVER === c;
@@ -308,6 +323,19 @@ function nearestCircle(x, y) {
     if (d < bd) { best = c; bd = d; }
   }
   return best;
+}
+
+/** 事件预点点选：找最近的建筑位（任意 attach 点位都能点）。 */
+function nearestAnchor(x, y) {
+  if (!T || !T.ok || !T.map) return null;
+  const ox = T.map.ox, oz = T.map.oz;
+  let best = null, bd = 1e9;
+  for (const a of (T.anchors || [])) {
+    if (!a.world) continue;
+    const d = Math.hypot(a.world[0] - ox - x, oz - a.world[1] - y);
+    if (d < bd) { bd = d; best = a; }
+  }
+  return bd <= 32 ? best : null;
 }
 
 /* 1缩 / 2缩 标记：1 橙、2 蓝；悬停候选时虚线预演 */
@@ -359,6 +387,23 @@ function evPos(ev) {
 cv.addEventListener('click', ev => {
   if (!T || !T.ok) return;
   const [x, y] = evPos(ev);
+  if (EV_PICK_MODE) {
+    // 事件预设的「在地图上点一个点」：点任意点位，选建筑后再套预设
+    const a = nearestAnchor(x, y);
+    if (!a) { toast('没点中点位，再点一次', 'warn'); return; }
+    EV_PICK_MODE = false;
+    drawOverlay();
+    guard(cv, async () => {
+      const r = await api('/api3/attach?id=' + a.attachId);
+      if (!r || !r.ok) { toast((r && r.error) || '读不到这个点位', 'err'); return; }
+      PICK = {
+        kind: 'event', attachId: a.attachId, tiles: tilesOf(r.candidate || {}),
+        title: '选一个建筑放进 attach ' + a.attachId,
+      };
+      renderPicker();
+    });
+    return;
+  }
   const c = nearestCircle(x, y);
   if (!c) { SEL = null; drawOverlay(); closePicker(); return; }
   SEL = { kind: 'spot', row: c.spot.row };         // 点地点：只高亮 + 右栏定位
@@ -466,6 +511,11 @@ $('picker').addEventListener('click', ev => {
       const r = await applyOp('spot_add', { pid: T.selPid, attachId: PICK.attachId, tile: t.tile, variationId: 0 }, '已加一个地点');
       if (r && r.ok) closePicker();
     });
+  } else if (PICK.kind === 'event') {
+    EV_PICK = { attachId: int(PICK.attachId), tile: int(t.tile), name: t.label || String(t.tile) };
+    closePicker();
+    renderTabBody();
+    toast('已选 attach ' + EV_PICK.attachId + ' / tile ' + EV_PICK.tile, 'ok');
   } else {
     guard(cell, async () => {
       const r = await applyOp('spot_tile', { pid: PICK.pid, row: PICK.row, tile: t.tile }, '已换建筑');
@@ -590,7 +640,7 @@ async function selectPid(pid) {
   await guard(null, async () => {
     const r = await api('/api3/select', { pid });
     if (!r || !r.ok) { toast((r && r.error) || '选择失败', 'err'); return; }
-    T = r; SEL = null; HOVER = null; closePicker();
+    T = r; SEL = null; HOVER = null; closePicker(); evReset();
     renderAll();
   });
 }
@@ -614,6 +664,7 @@ function syncPicker() {
   if (!T || !T.ok || T.selPid == null) { closePicker(); return; }
   if (PICK.kind === 'tile' && PICK.pid !== T.selPid) closePicker();
   if (PICK.kind === 'anchor' && !ANCHOR_BY_ID.has(PICK.attachId)) closePicker();
+  if (PICK.kind === 'event' && T.selPid == null) closePicker();
 }
 
 /** 所有写操作都走这里：失败有 toast，成功刷新整棵状态树。 */
@@ -857,6 +908,82 @@ function flagLegendHtml() {
   return '<div class="flaglegend">' + parts.map(([k, v]) => `<div><b>${k}</b>：${v}</div>`).join('') + '</div>';
 }
 
+/* ---------- 事件预设（flag 页签顶部） ---------- */
+const EV_SPOT_KIND = { slot: '需要位置', none: '不需要位置', official: '照抄官方点位' };
+
+function evMeta() { return (T && T.eventPresets) || {}; }
+
+/** 这个种子当前挂的是哪个事件（按 gate 行的 modifier 反查）。 */
+function evGateKey(info) {
+  const meta = evMeta();
+  for (const f of info.flags || []) {
+    if (int(f.modifierSet) !== 0) continue;
+    for (const k in meta) if (int(meta[k].gate) === int(f.modifier)) return k;
+  }
+  return '';
+}
+
+function evNightOf(info, key) {
+  const m = evMeta()[key];
+  if (!m) return '';
+  for (const f of info.flags || []) {
+    if (int(f.modifierSet) !== int(m.ms)) continue;
+    return int(f.modifier) === 801 ? 'second' : 'first';
+  }
+  return '';
+}
+
+function evPresetHtml(info) {
+  const meta = evMeta();
+  const keys = Object.keys(meta);
+  if (!keys.length) return '';
+  const cur = (EV_SEL && meta[EV_SEL]) ? EV_SEL : (evGateKey(info) || keys[0]);
+  EV_SEL = cur;
+  const m = meta[cur];
+  if (EV_NIGHT == null) EV_NIGHT = evNightOf(info, cur) || 'first';
+  const opt = keys.map(k => '<option value="' + k + '"' + (k === cur ? ' selected' : '') + '>'
+    + esc(meta[k].name) + ' · ' + (EV_SPOT_KIND[meta[k].spot] || '')
+    + (meta[k].set3100 ? ' · set3100' : '') + '</option>').join('');
+  let spotHtml;
+  if (m.spot === 'slot') {
+    spotHtml = '<button id="btnEvPick" class="btn sm" type="button">'
+      + (EV_PICK ? '已选 attach ' + EV_PICK.attachId + ' / tile ' + EV_PICK.tile + '（重选）'
+                 : '在地图上点一个点')
+      + '</button><span class="hint sm">点完会把那个点换成 20xx 槽；官方只认 14 个槽位</span>';
+  } else if (m.spot === 'official') {
+    const n = int(((T && T.officialSpots) || {})[cur]);
+    spotHtml = '<label class="chk"><input type="checkbox" id="evOfficial"' + (EV_OFFICIAL ? ' checked' : '')
+      + '> 照抄官方 ' + n + ' 个点位</label><span class="hint sm">从官方种子里挑最像的一整套照搬</span>';
+  } else {
+    spotHtml = '<span class="hint sm">这类事件不配点位，只写 gate 行和事件行</span>';
+  }
+  const nights = { first: '第一夜', second: '第二夜', none: '不配事件行' };
+  return '<div class="evpanel">'
+    + '<div class="evrow"><b>事件预设</b>'
+    + '<select id="evSel" class="inp sm">' + opt + '</select>'
+    + '<select id="evNight" class="inp sm">'
+    + Object.keys(nights).map(v => '<option value="' + v + '"'
+      + (EV_NIGHT === v ? ' selected' : '') + '>' + nights[v] + '</option>').join('')
+    + '</select></div>'
+    + '<div class="evrow">' + spotHtml + '</div>'
+    + '<div class="evrow"><button id="btnEvPlan" class="btn sm" type="button">预演</button>'
+    + '<span class="hint sm">预演先列出要改的行，确认后才写表</span></div>'
+    + '</div>';
+}
+
+function evApplyPlan() {
+  if (!T || T.selPid == null || !EV_SEL) return;
+  const args = { pid: T.selPid, event: EV_SEL, night: EV_NIGHT || 'first' };
+  if (EV_OFFICIAL) args.official = true;
+  if (EV_PICK) { args.attachId = EV_PICK.attachId; args.tile = EV_PICK.tile; }
+  const nm = (evMeta()[EV_SEL] || {}).name || EV_SEL;
+  planThenApply('event_preset', args, `套用事件「${nm}」→ pid ${T.selPid}`, '确认套用');
+}
+
+function evReset() {
+  EV_SEL = null; EV_NIGHT = null; EV_OFFICIAL = false; EV_PICK = null; EV_PICK_MODE = false;
+}
+
 function tabFlags(info) {
   const fl = info.flags || [];
   const rows = fl.map(f => `<tr>
@@ -867,7 +994,8 @@ function tabFlags(info) {
       <td class="fn">${esc(f.note || '')} ${flagLevelBadge(f.level)}</td>
       <td class="fdel"><button type="button" class="iconbtn danger" data-flagdel="${f.row}" title="删掉这一行">✕</button></td>
     </tr>`).join('');
-  return '<div class="tblwrap"><table class="tbl flagtbl"><thead><tr><th>行 id</th><th>eventFlag</th>'
+  return evPresetHtml(info)
+    + '<div class="tblwrap"><table class="tbl flagtbl"><thead><tr><th>行 id</th><th>eventFlag</th>'
     + '<th>modifier</th><th>modifierSet</th><th>含义</th><th></th></tr></thead><tbody>'
     + (rows || '<tr><td colspan="6" class="empty sm">这个种子没有 flag 行</td></tr>')
     + '</tbody></table></div>'
@@ -1060,6 +1188,13 @@ $('rBody').addEventListener('click', ev => {
     return;
   }
   if (t.closest('#btnFlagAdd')) { addFlagRow(); return; }
+  if (t.closest('#btnEvPick')) {
+    EV_PICK_MODE = true;
+    drawOverlay();
+    toast('在地图上点一个点位（蓝色小圈）', 'ok');
+    return;
+  }
+  if (t.closest('#btnEvPlan')) { evApplyPlan(); return; }
   const tile = t.closest('[data-tile]');
   if (tile) { openTilePicker(int(tile.dataset.tile), int(tile.dataset.attach), T.selPid); return; }
   const ap = t.closest('[data-applynight]');
@@ -1078,6 +1213,11 @@ $('rBody').addEventListener('click', ev => {
 
 $('rBody').addEventListener('change', ev => {
   const t = ev.target;
+  if (t.id === 'evSel') {
+    EV_SEL = t.value; EV_NIGHT = null; EV_OFFICIAL = false; EV_PICK = null; renderTabBody(); return;
+  }
+  if (t.id === 'evNight') { EV_NIGHT = t.value; renderTabBody(); return; }
+  if (t.id === 'evOfficial') { EV_OFFICIAL = !!t.checked; return; }
   if (t.dataset && t.dataset.nsel) {
     const n = int(t.dataset.nsel);
     const opt = t.selectedOptions[0];

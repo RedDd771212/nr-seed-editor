@@ -25,6 +25,7 @@ from app.core.project import Project, DEF_DIR                 # noqa: E402
 from app.core.patternset import (                             # noqa: E402
     PatternModel, RAREMAP_NAMES, T_FLAG, T_AREA, T_SPOT,
     flag_note, GATE_NAMES, TERRAIN_FLAGS, EVENT_FLAGS,
+    EVENT_PRESETS, SLOT_TILES, event_preset_meta,
 )
 from app.core.pswriter import Session, save_to_bin            # noqa: E402
 from app.core import render                                   # noqa: E402
@@ -771,6 +772,9 @@ def _tree() -> dict:
         'anchors': anchors,
         'playareas': _playarea_options(),
         # flag 语义图例（只放已确定的；UI 上给自建插入当选项提示）
+        'eventPresets': event_preset_meta(),
+        'slotTiles': {str(k): v for k, v in sorted(SLOT_TILES.items())},
+        'officialSpots': {k: len(v) for k, v in (m.official_spot_blocks() or {}).items()},
         'flagLegend': {
             'terrain': {str(k): v for k, v in sorted(TERRAIN_FLAGS.items())},
             'gate': {str(k): v for k, v in sorted(GATE_NAMES.items())},
@@ -873,6 +877,13 @@ def _plan(op: str, args: dict):
                                None if args.get('sourceRow') is None else int(args['sourceRow']))
     if op == 'flag_remove':
         return m.plan_flag_remove(int(args['pid']), int(args['row']))
+    if op == 'event_preset':
+        spot = None
+        if args.get('attachId') and args.get('tile'):
+            spot = {'attachId': int(args['attachId']), 'tile': int(args['tile'])}
+        return m.plan_event_preset(int(args['pid']), str(args['event']),
+                                   night=str(args.get('night') or 'first'),
+                                   spot=spot, official=bool(args.get('official')))
     raise ValueError(f'未知操作：{op}')
 
 
