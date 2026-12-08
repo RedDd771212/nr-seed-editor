@@ -96,7 +96,8 @@ NIGHT_MODIFIERS = {800: '第一夜', 801: '第二夜'}
 EVENT_PRESETS = {
     'mausoleum': {'name': '行走灵庙', 'gate': 210, 'ms': 3020, 'flags': (7702, 7722), 'spot': 'slot'},
     'meteor': {'name': '陨石坠落', 'gate': 200, 'ms': 3010, 'flags': (7701, 7721), 'spot': 'slot'},
-    'tower': {'name': '魔法师塔', 'gate': 230, 'ms': 3090, 'flags': (7706, 7726), 'spot': 'slot',
+    'tower': {'name': '魔法师塔', 'gate': 230, 'ms': 3090, 'flags': (7706, 7726), 'spot': 'tower',
+              'tile': 4090,   # 4090 = Sorcerer's Rise B（古代魔法师塔）；7/7 个魔法塔种子都有，别处 0
               'unimplemented': True},   # 7706/7726 在事件脚本里 0 引用
     'bossrush': {'name': '夜晚BOSS连战', 'gate': 120, 'ms': 3000, 'flags': (7700, 7720), 'spot': 'none'},
     'horde': {'name': '敌群大量出现', 'gate': 180, 'ms': 3030, 'flags': (7704, 7724), 'spot': 'official'},
@@ -1760,6 +1761,8 @@ class PatternModel:
                 plan.notes.append(f'照抄官方 {len(pts)} 个点位：' + '、'.join(str(a) for a, _t in pts))
         if spot:
             a, t = _i(spot.get('attachId')), _i(spot.get('tile'))
+            if meta['spot'] == 'tower':
+                t = int(meta.get('tile') or 4090)   # 魔法塔：把点写成塔本体 4090
             pts.append((a, t))
             if meta['spot'] == 'slot':
                 if t not in SLOT_TILES:
@@ -1773,7 +1776,7 @@ class PatternModel:
         if meta.get('unimplemented'):
             plan.warnings.append(f'「{meta["name"]}」的事件 flag 在事件脚本里没有被引用，'
                                  f'游戏里可能不生效（官方也没有任何种子用它）')
-        if not pts and meta['spot'] == 'slot':
+        if not pts and meta['spot'] in ('slot', 'tower'):
             plan.warnings.append('这类事件需要位置：还没选点，套用后只有 gate + 事件行（可以之后再点地图加槽）')
         seen = set()
         for a, t in pts:

@@ -774,6 +774,7 @@ def _tree() -> dict:
         # flag 语义图例（只放已确定的；UI 上给自建插入当选项提示）
         'eventPresets': event_preset_meta(),
         'slotTiles': {str(k): v for k, v in sorted(SLOT_TILES.items())},
+        'slotTileByAttach': {str(v): k for k, v in sorted(SLOT_TILES.items())},
         'officialSpots': {k: len(v) for k, v in (m.official_spot_blocks() or {}).items()},
         'flagLegend': {
             'terrain': {str(k): v for k, v in sorted(TERRAIN_FLAGS.items())},
