@@ -1475,8 +1475,9 @@ class PatternModel:
             errs.append(f'这个种子已经有 {len(terrain)} 行地形 flag（只能 1 行）')
         gate = [r for r in rows if _i(r.get('modifierSet')) == 0
                 and _i(r.get('modifier')) in GATE_NAMES]
-        if len(gate) > 1:
-            errs.append(f'这个种子已经有 {len(gate)} 行事件 gate（只能 1 行）')
+        gms = [_i(r.get('modifier')) for r in gate]
+        if len(gms) != len(set(gms)):
+            errs.append('同一个 gate 型号出现了多行（每种 gate 抽签位只能 1 行）')
         seen: dict[tuple, int] = {}
         for r in rows:
             k = (_i(r.get('eventFlag')), _i(r.get('modifier')), _i(r.get('modifierSet')))
@@ -1681,23 +1682,49 @@ class PatternModel:
         adds: list[dict] = []
         removes: list[int] = []
 
-        # 0) 已有别的事件：官方一颗种子只有一个事件，这里按官方做法替换掉旧的（给个提醒）
+        # 0) 已有别的事件：保留（官方没有两事件的样本，但按主人要求：新行照官方写法、插在前面，200 不动）
         olds = [r for r in rows if _i(r.get('modifierSet')) in EVENT_MS
                 and _i(r.get('modifierSet')) != ms]
-        if olds and nmod is not None:
+        coexist = bool(olds) and nmod is not None
+        if coexist:
             parts = []
             for r in olds:
                 note, _lv = flag_note(_i(r.get('eventFlag')), _i(r.get('modifier')), _i(r.get('modifierSet')))
                 parts.append(f"行 {int(r['_id'])}（{note or '事件行'}）")
-            plan.warnings.append(f'这个种子原来是 {"、".join(parts)}；按官方做法一颗种子只留一个事件，这次会把它替换成「{meta["name"]}」')
+            plan.warnings.append(f'这个种子已经有 {"、".join(parts)}；这次保留它、再装「{meta["name"]}」，新行插在最前面，旧 gate 型号不变')
 
-        # 1) gate 行：已有就改 modifier，没有就加
+        # 1) gate 行：共存时保留旧 gate（如 200），新事件的 gate 型号另起一行插在其后
         gate_flag = int(meta.get('gateFlag') or 0)
         gates = [r for r in rows if _i(r.get('modifierSet')) == 0
-                 and _i(r.get('modifier')) in GATE_NAMES]
-        if len(gates) > 1:
+                 and (_i(r.get('modifier')) in GATE_NAMES
+                      or (_i(r.get('modifier')) == 0 and _i(r.get('eventFlag')) == 0))]
+        last_gate = int(gates[-1]['_id']) if gates else None
+        new_gate = False
+        if not gates:
+            rows.append({'eventFlag': gate_flag, 'modifier': meta['gate'], 'modifierSet': 0})
+            adds.append({'pid': pid, 'source_row': int(p.flags[0]['_id']) if p.flags else None,
+                         'eventFlag': gate_flag, 'modifier': meta['gate'], 'modifierSet': 0,
+                         'at_front': True})
+            new_gate = True
+            plan.notes.append(f'新增 gate 行 ({gate_flag}, {meta["gate"]}, 0)（{GATE_NAMES[meta["gate"]]}，放最前）')
+        elif coexist:
+            same = next((g for g in gates if _i(g.get('modifier')) == meta['gate']), None)
+            if same is None:
+                rows.append({'eventFlag': gate_flag, 'modifier': meta['gate'], 'modifierSet': 0})
+                adds.append({'pid': pid, 'source_row': int(gates[0]['_id']),
+                             'eventFlag': gate_flag, 'modifier': meta['gate'], 'modifierSet': 0,
+                             'insert_after': last_gate})
+                new_gate = True
+                plan.notes.append(f'新增 gate 行 ({gate_flag}, {meta["gate"]}, 0)（{GATE_NAMES[meta["gate"]]}，插在已有 gate 后面）')
+            else:
+                if _i(same.get('eventFlag')) != gate_flag:
+                    plan.flag_row_edits.append({'pid': pid, 'row_id': int(same['_id']), 'field': 'eventFlag',
+                                                'old': _i(same.get('eventFlag')), 'new': gate_flag})
+                    same['eventFlag'] = gate_flag
+                plan.notes.append(f'gate 行已存在：({gate_flag}, {meta["gate"]}, 0)（{GATE_NAMES[meta["gate"]]}）')
+        elif len(gates) > 1:
             plan.fail(f'这个种子已经有 {len(gates)} 行事件 gate，先清掉再套预设')
-        elif gates:
+        else:
             g = gates[0]
             if _i(g.get('modifier')) != meta['gate']:
                 plan.flag_row_edits.append({'pid': pid, 'row_id': int(g['_id']), 'field': 'modifier',
@@ -1708,19 +1735,14 @@ class PatternModel:
                                             'old': _i(g.get('eventFlag')), 'new': gate_flag})
                 g['eventFlag'] = gate_flag
             plan.notes.append(f'gate：({gate_flag}, {meta["gate"]}, 0)（{GATE_NAMES[meta["gate"]]}）')
-        else:
-            rows.append({'eventFlag': gate_flag, 'modifier': meta['gate'], 'modifierSet': 0})
-            adds.append({'pid': pid, 'source_row': int(p.flags[0]['_id']) if p.flags else None,
-                         'eventFlag': gate_flag, 'modifier': meta['gate'], 'modifierSet': 0})
-            plan.notes.append(f'新增 gate 行 ({gate_flag}, {meta["gate"]}, 0)（{GATE_NAMES[meta["gate"]]}）')
 
-        # 1.5) 清掉别的事件行（官方一颗种子只挂一个事件）
-        for r in list(rows):
-            m2 = _i(r.get('modifierSet'))
-            if m2 in EVENT_MS and m2 != ms:
-                removes.append(int(r['_id']))
-                rows.remove(r)
-                plan.notes.append(f'去掉旧事件行 ({_i(r.get("eventFlag"))}, {_i(r.get("modifier"))}, {m2})')
+        # 1.5) 共存时保留旧事件行；不共存时清掉（官方一颗种子只挂一个事件）
+        if nmod is None:
+            for r in list(rows):
+                if _i(r.get('modifierSet')) in EVENT_MS and _i(r.get('modifierSet')) != ms:
+                    removes.append(int(r['_id']))
+                    rows.remove(r)
+                    plan.notes.append(f'去掉旧事件行 ({_i(r.get("eventFlag"))}, {_i(r.get("modifier"))}, {_i(r.get("modifierSet"))})')
 
         # 2) 事件行（modifierSet = meta['ms']）
         ev_rows = [r for r in rows if _i(r.get('modifierSet')) == ms]
@@ -1744,9 +1766,15 @@ class PatternModel:
             plan.notes.append(f'事件行 ({ef_n}, {nmod}, {ms})（{NIGHT_MODIFIERS[nmod]}）')
         else:
             rows.append({'eventFlag': ef_n, 'modifier': nmod, 'modifierSet': ms})
-            adds.append({'pid': pid, 'source_row': int(p.flags[0]['_id']) if p.flags else None,
-                         'eventFlag': ef_n, 'modifier': nmod, 'modifierSet': ms})
-            plan.notes.append(f'新增事件行 ({ef_n}, {nmod}, {ms})（{NIGHT_MODIFIERS[nmod]}）')
+            add = {'pid': pid, 'source_row': int(p.flags[0]['_id']) if p.flags else None,
+                   'eventFlag': ef_n, 'modifier': nmod, 'modifierSet': ms}
+            if new_gate:
+                add['after_prev_add'] = True           # 紧跟刚插入的 gate 行
+            elif last_gate is not None:
+                add['insert_after'] = last_gate        # 插在 gate 后面（前面）
+            adds.append(add)
+            where = '紧跟新 gate' if new_gate else '插在 gate 后面'
+            plan.notes.append(f'新增事件行 ({ef_n}, {nmod}, {ms})（{NIGHT_MODIFIERS[nmod]}，{where}）')
 
         # 3) 四种干扰者要带 set3100 集合行（modifier 220）
         if not meta.get('set3100'):

@@ -520,12 +520,29 @@ def _apply_flag_row_edits(plan, tables: dict):
         if not t.exists(e['row_id']):
             raise KeyError(f'flag 行 {e["row_id"]} 不存在')
         t.set_field(e['row_id'], e['field'], e['new'])
+    avoid = frozenset(getattr(plan, 'flag_removes', []))
+    prev_added = None
     for add in getattr(plan, 'flag_adds', []):
         src = add.get('source_row')
         if src is None or src not in t.data:
             src = next(iter(t.data))          # 兜底：拿表里第一行当模板
-        nid = _flag_block_id(t, add['pid'], avoid=frozenset(getattr(plan, 'flag_removes', [])))
+        # 落点：最前 / 紧跟刚插的行 / 指定行之后 / 默认塞进本种子号段
+        ids = sorted(r for r in t.data if t.field(r, 'patternId') == add['pid'])
+        if add.get('at_front') and ids:
+            terr = [r for r in ids if 7600 <= (t.field(r, 'eventFlag') or 0) <= 7699]
+            nid = (terr[-1] + 1) if terr else ids[0]
+        elif add.get('after_prev_add') and prev_added is not None:
+            nid = prev_added + 1
+        elif add.get('insert_after') is not None:
+            nid = int(add['insert_after']) + 1
+        else:
+            nid = _flag_block_id(t, add['pid'], avoid=avoid)
+        if nid in t.data:
+            _shift_ids_from(t, nid)
+            while nid in t.data:
+                nid += 1
         t.add(nid, bytearray(t.data[src]), f"p{add['pid']}_flag")
+        prev_added = nid
         t.set_field(nid, 'patternId', add['pid'])
         t.set_field(nid, 'eventFlag', add['eventFlag'])
         t.set_field(nid, 'modifier', add['modifier'])
