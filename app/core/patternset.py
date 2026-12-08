@@ -1681,11 +1681,30 @@ class PatternModel:
         adds: list[dict] = []
         removes: list[int] = []
 
-        # 1) gate 行：已有就改 modifier，没有就加
+        # 0) 已有别的事件？共存模式下 gate 行属于已有事件，不能覆盖
+        olds = [r for r in rows if _i(r.get('modifierSet')) in EVENT_MS
+                and _i(r.get('modifierSet')) != ms]
+        coexist = bool(olds) and nmod is not None
+        if coexist:
+            parts = []
+            for r in olds:
+                note, _lv = flag_note(_i(r.get('eventFlag')), _i(r.get('modifier')), _i(r.get('modifierSet')))
+                parts.append(f"行 {int(r['_id'])}（{note or '事件行'}）")
+            g_mod = next((_i(r.get('modifier')) for r in rows
+                          if _i(r.get('modifierSet')) == 0 and _i(r.get('modifier')) in GATE_NAMES), None)
+            plan.warnings.append(
+                f'这个种子已经有别的事件：{"、".join(parts)}。这次保留它、同时再装「{meta["name"]}」'
+                f'——gate 行不动（保持 {GATE_NAMES.get(g_mod, g_mod)}），两个事件共存可能出 bug，仅供测试')
+
+        # 1) gate 行：已有就改 modifier，没有就加（共存模式下整行不动）
         gate_flag = int(meta.get('gateFlag') or 0)
         gates = [r for r in rows if _i(r.get('modifierSet')) == 0
                  and _i(r.get('modifier')) in GATE_NAMES]
-        if len(gates) > 1:
+        if coexist:
+            if gates:
+                g = gates[0]
+                plan.notes.append(f'gate 行不动：({_i(g.get("eventFlag"))}, {_i(g.get("modifier"))}, 0)（属于已有事件）')
+        elif len(gates) > 1:
             plan.fail(f'这个种子已经有 {len(gates)} 行事件 gate，先清掉再套预设')
         elif gates:
             g = gates[0]
@@ -1704,15 +1723,7 @@ class PatternModel:
                          'eventFlag': gate_flag, 'modifier': meta['gate'], 'modifierSet': 0})
             plan.notes.append(f'新增 gate 行 ({gate_flag}, {meta["gate"]}, 0)（{GATE_NAMES[meta["gate"]]}）')
 
-        # 1.5) 已有别的事件：允许执行（用于测试「同时装两个事件」），但明确提醒可能出 bug
-        olds = [r for r in rows if _i(r.get('modifierSet')) in EVENT_MS
-                and _i(r.get('modifierSet')) != ms]
-        if olds and nmod is not None:
-            parts = []
-            for r in olds:
-                note, _lv = flag_note(_i(r.get('eventFlag')), _i(r.get('modifier')), _i(r.get('modifierSet')))
-                parts.append(f"行 {int(r['_id'])}（{note or '事件行'}）")
-            plan.warnings.append(f'这个种子已经有别的事件：{"、".join(parts)}。这次会保留它、同时再装「{meta["name"]}」——两个事件共存可能出 bug，仅供测试')
+        # 1.5) 共存：旧事件行保留（测试两个事件同时装）
         for r in list(rows):
             m2 = _i(r.get('modifierSet'))
             # 只有「不配事件行」时才真的清空该种子的事件；正常套用时保留旧事件行（测试共存）
