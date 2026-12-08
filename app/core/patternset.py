@@ -1704,7 +1704,7 @@ class PatternModel:
                          'eventFlag': gate_flag, 'modifier': meta['gate'], 'modifierSet': 0})
             plan.notes.append(f'新增 gate 行 ({gate_flag}, {meta["gate"]}, 0)（{GATE_NAMES[meta["gate"]]}）')
 
-        # 1.5) 已有别的事件：按主人要求不自动替换，只提醒（玩家自己到 Flag 页签删旧行）
+        # 1.5) 已有别的事件：允许执行（用于测试「同时装两个事件」），但明确提醒可能出 bug
         olds = [r for r in rows if _i(r.get('modifierSet')) in EVENT_MS
                 and _i(r.get('modifierSet')) != ms]
         if olds and nmod is not None:
@@ -1712,11 +1712,11 @@ class PatternModel:
             for r in olds:
                 note, _lv = flag_note(_i(r.get('eventFlag')), _i(r.get('modifier')), _i(r.get('modifierSet')))
                 parts.append(f"行 {int(r['_id'])}（{note or '事件行'}）")
-            plan.fail(f'这个种子已经有别的事件：{"、".join(parts)}。预设不会自动替换——先在 Flag 页签删掉这些行，再套「{meta["name"]}」')
-            return plan
+            plan.warnings.append(f'这个种子已经有别的事件：{"、".join(parts)}。这次会保留它、同时再装「{meta["name"]}」——两个事件共存可能出 bug，仅供测试')
         for r in list(rows):
             m2 = _i(r.get('modifierSet'))
-            if m2 in EVENT_MS and m2 != ms:
+            # 只有「不配事件行」时才真的清空该种子的事件；正常套用时保留旧事件行（测试共存）
+            if m2 in EVENT_MS and m2 != ms and nmod is None:
                 removes.append(int(r['_id']))
                 rows.remove(r)
                 plan.notes.append(f'去掉旧事件行 ({_i(r.get("eventFlag"))}, {_i(r.get("modifier"))}, {m2})')
@@ -1749,11 +1749,13 @@ class PatternModel:
 
         # 3) 四种干扰者要带 set3100 集合行（modifier 220）
         if not meta.get('set3100'):
-            # 从干扰者事件切走：把 (0, 220, 3100) 集合行一起清掉
-            for r in [x for x in rows if _i(x.get('modifierSet')) == 3100]:
-                removes.append(int(r['_id']))
-                rows.remove(r)
-                plan.notes.append('去掉旧 set3100 行 (0, 220, 3100)')
+            # 只有在「剩下的行里没有别的干扰者事件」时才清 set3100
+            keep3100 = any(_i(x.get('modifierSet')) in (3040, 3050, 3060, 3070) for x in rows)
+            if not keep3100:
+                for r in [x for x in rows if _i(x.get('modifierSet')) == 3100]:
+                    removes.append(int(r['_id']))
+                    rows.remove(r)
+                    plan.notes.append('去掉旧 set3100 行 (0, 220, 3100)')
         if meta.get('set3100'):
             have = [r for r in rows if _i(r.get('modifierSet')) == 3100]
             if not have:
