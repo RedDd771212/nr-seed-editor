@@ -1759,6 +1759,13 @@ class PatternModel:
 
         # 4) 点位
         pts: list[tuple[int, int]] = []
+        # 槽 = 把种子里已有的建筑换成 20xx（替换，不是新增）；所以玩家选的点必须是这个种子已有的点位
+        if spot and meta['spot'] in ('slot', 'tower'):
+            aid = _i(spot.get('attachId'))
+            have = {_i(r.get('attachId')) for r in p.spots}
+            if aid not in have:
+                plan.fail(f'这个种子没有 attach {aid} 这个点；槽是「替换已有建筑」，只能选这个种子里已经有的点位')
+                return plan
         if official:
             if meta['spot'] != 'official':
                 plan.warnings.append(f'「{meta["name"]}」官方种子没有专属点位段，照抄不会加点')

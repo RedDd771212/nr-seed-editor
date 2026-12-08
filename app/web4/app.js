@@ -406,8 +406,8 @@ cv.addEventListener('click', ev => {
     // 事件预设的「在地图上点一个点」：点了就算选中，再按类别决定写什么 tile
     // 优先用鼠标底下的地点行（attach 是确定的），没有再退回最近的锚点
     const hit = nearestCircle(x, y);
-    const a = hit ? { attachId: hit.spot.attachId } : nearestAnchor(x, y);
-    if (!a) { toast('没点中点位，再点一次', 'warn'); return; }
+    if (!hit) { toast('只能点这个种子已有的点位：槽是替换已有建筑，不是新增', 'warn'); return; }
+    const a = { attachId: hit.spot.attachId };
     EV_PICK_MODE = false;
     drawOverlay();
     const m = evMeta()[EV_SEL] || {};
@@ -1003,8 +1003,8 @@ function evPresetHtml(info) {
                  : '在地图上点一个点')
       + '</button><span class="hint sm">'
       + (m.spot === 'tower'
-          ? '点哪个点，就把那个点写成 4090（古代魔法师塔）'
-          : '点了就会自动配官方槽位（14 个槽 tile 之一）')
+          ? '点已有的点位，把那个点替换成 4090（古代魔法师塔）'
+          : '点已有的点位，会把那个点替换成 20xx 槽')
       + '</span>';
   } else if (m.spot === 'official') {
     const n = int(((T && T.officialSpots) || {})[cur]);
