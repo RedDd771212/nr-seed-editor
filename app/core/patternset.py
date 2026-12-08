@@ -1761,9 +1761,15 @@ class PatternModel:
         if spot:
             a, t = _i(spot.get('attachId')), _i(spot.get('tile'))
             pts.append((a, t))
-            if meta['spot'] == 'slot' and t not in SLOT_TILES:
-                plan.warnings.append(f'tile {t} 不在官方 14 个槽位里（{"/".join(map(str, SLOT_TILES))}），'
-                                     f'写进去可能不是「槽」')
+            if meta['spot'] == 'slot':
+                if t not in SLOT_TILES:
+                    plan.warnings.append(f'tile {t} 不在官方 14 个槽位里（{"/".join(map(str, SLOT_TILES))}），'
+                                         f'写进去可能不是「槽」')
+                else:
+                    canon = SLOT_TILES[t]
+                    if canon != a and canon % 2000 != a % 2000:
+                        plan.warnings.append(f'官方把 tile {t} 只配在 attach {canon} 上'
+                                             f'（你点的是 {a}）；位置可能和预期不同，建议选 attach {canon}')
         if meta.get('unimplemented'):
             plan.warnings.append(f'「{meta["name"]}」的事件 flag 在事件脚本里没有被引用，'
                                  f'游戏里可能不生效（官方也没有任何种子用它）')
