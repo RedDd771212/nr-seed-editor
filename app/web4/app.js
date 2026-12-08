@@ -287,12 +287,17 @@ function isSel(c) {
 function drawCircles() {
   const PI2 = Math.PI * 2;
   if (EV_PICK_MODE && T && T.ok && T.map) {
+    // 只把「官方出过这个事件」的点位亮出来（槽是替换，不能新增）
     const ox = T.map.ox, oz = T.map.oz;
-    for (const a of (T.anchors || [])) {
-      if (!a.world) continue;
-      hctx.strokeStyle = 'rgba(120,200,255,.30)';
-      hctx.lineWidth = 1;
-      hctx.beginPath(); hctx.arc(a.world[0] - ox, oz - a.world[1], 5, 0, PI2); hctx.stroke();
+    const slots = ((T.evSlots) || {})[EV_SEL] || {};
+    for (const c of CIRCLES) {
+      if (c.kind !== 'spot' || !c.spot || !c.spot.attachId) continue;
+      const a = int(c.spot.attachId);
+      const base = a >= 2000 ? a - 2000 : a;
+      if (!slots[base]) continue;
+      hctx.strokeStyle = 'rgba(255,180,60,.95)';
+      hctx.lineWidth = 2;
+      hctx.beginPath(); hctx.arc(c.x, c.y, c.r + 6, 0, PI2); hctx.stroke();
     }
   }
   for (const c of CIRCLES) {                    // 只画地点圈
