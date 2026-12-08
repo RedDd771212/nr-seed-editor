@@ -1681,30 +1681,21 @@ class PatternModel:
         adds: list[dict] = []
         removes: list[int] = []
 
-        # 0) 已有别的事件？共存模式下 gate 行属于已有事件，不能覆盖
+        # 0) 已有别的事件：官方一颗种子只有一个事件，这里按官方做法替换掉旧的（给个提醒）
         olds = [r for r in rows if _i(r.get('modifierSet')) in EVENT_MS
                 and _i(r.get('modifierSet')) != ms]
-        coexist = bool(olds) and nmod is not None
-        if coexist:
+        if olds and nmod is not None:
             parts = []
             for r in olds:
                 note, _lv = flag_note(_i(r.get('eventFlag')), _i(r.get('modifier')), _i(r.get('modifierSet')))
                 parts.append(f"行 {int(r['_id'])}（{note or '事件行'}）")
-            g_mod = next((_i(r.get('modifier')) for r in rows
-                          if _i(r.get('modifierSet')) == 0 and _i(r.get('modifier')) in GATE_NAMES), None)
-            plan.warnings.append(
-                f'这个种子已经有别的事件：{"、".join(parts)}。这次保留它、同时再装「{meta["name"]}」'
-                f'——gate 行不动（保持 {GATE_NAMES.get(g_mod, g_mod)}），两个事件共存可能出 bug，仅供测试')
+            plan.warnings.append(f'这个种子原来是 {"、".join(parts)}；按官方做法一颗种子只留一个事件，这次会把它替换成「{meta["name"]}」')
 
-        # 1) gate 行：已有就改 modifier，没有就加（共存模式下整行不动）
+        # 1) gate 行：已有就改 modifier，没有就加
         gate_flag = int(meta.get('gateFlag') or 0)
         gates = [r for r in rows if _i(r.get('modifierSet')) == 0
                  and _i(r.get('modifier')) in GATE_NAMES]
-        if coexist:
-            if gates:
-                g = gates[0]
-                plan.notes.append(f'gate 行不动：({_i(g.get("eventFlag"))}, {_i(g.get("modifier"))}, 0)（属于已有事件）')
-        elif len(gates) > 1:
+        if len(gates) > 1:
             plan.fail(f'这个种子已经有 {len(gates)} 行事件 gate，先清掉再套预设')
         elif gates:
             g = gates[0]
@@ -1723,11 +1714,10 @@ class PatternModel:
                          'eventFlag': gate_flag, 'modifier': meta['gate'], 'modifierSet': 0})
             plan.notes.append(f'新增 gate 行 ({gate_flag}, {meta["gate"]}, 0)（{GATE_NAMES[meta["gate"]]}）')
 
-        # 1.5) 共存：旧事件行保留（测试两个事件同时装）
+        # 1.5) 清掉别的事件行（官方一颗种子只挂一个事件）
         for r in list(rows):
             m2 = _i(r.get('modifierSet'))
-            # 只有「不配事件行」时才真的清空该种子的事件；正常套用时保留旧事件行（测试共存）
-            if m2 in EVENT_MS and m2 != ms and nmod is None:
+            if m2 in EVENT_MS and m2 != ms:
                 removes.append(int(r['_id']))
                 rows.remove(r)
                 plan.notes.append(f'去掉旧事件行 ({_i(r.get("eventFlag"))}, {_i(r.get("modifier"))}, {m2})')
