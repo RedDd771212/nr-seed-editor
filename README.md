@@ -151,7 +151,7 @@ vendor\
 assets\
   map\              5 张地形底图
   icon\pin\         地图图标
-docs\               调研记录与重构方案
+docs\               结论速查（当前有效结论）与打包说明
 calib\              点位校准工具（可选，开发用）
 tools\              开发脚本（可选）
 work\               运行时中间产物（可随时清空）
