@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import threading
@@ -400,6 +401,42 @@ def _json(h, obj, code=200):
     h.send_header('Content-Length', str(len(body)))
     h.end_headers()
     h.wfile.write(body)
+
+
+def _browse(path: str = '') -> dict:
+    """给界面的路径选择器用：列出某个目录下的子文件夹和 .bin 文件。"""
+    p = Path(path).expanduser() if path else Path.home()
+    if p.is_file():
+        p = p.parent
+    if not p.exists() or not p.is_dir():
+        return {'ok': False, 'error': f'目录不存在：{p}'}
+    dirs, bins = [], []
+    try:
+        for e in p.iterdir():
+            try:
+                if e.name.startswith('$'):
+                    continue
+                if e.is_dir():
+                    dirs.append(e.name)
+                elif e.suffix.lower() == '.bin':
+                    bins.append([e.name, e.stat().st_size])
+            except OSError:
+                continue
+    except OSError as ex:
+        return {'ok': False, 'error': f'读不了目录：{ex}'}
+    dirs.sort(key=str.lower)
+    bins.sort(key=lambda x: x[0].lower())
+    roots = []
+    if os.name == 'nt':
+        for ch in 'CDEFGHIJKLMNOPQRSTUVWXYZAB':
+            r = f'{ch}:\\'
+            if Path(r).exists():
+                roots.append(r)
+    else:
+        roots = ['/']
+    return {'ok': True, 'path': str(p),
+            'parent': str(p.parent) if p.parent != p else '',
+            'dirs': dirs, 'bins': bins, 'roots': roots}
 
 
 def _detect_bin() -> str:
@@ -1143,6 +1180,8 @@ class Handler(BaseHTTPRequestHandler):
             return _json(self, {'ok': True, 'name': APP_NAME, 'version': VERSION})
         if path == '/api3/detect_bin':
             return _json(self, {'ok': True, 'path': _detect_bin()})
+        if path == '/api3/browse':
+            return _json(self, _browse((q.get('path') or [''])[0]))
         if path == '/api3/tree':
             return _json(self, _tree())
         if path == '/api3/map.png':
@@ -1401,18 +1440,12 @@ class Handler(BaseHTTPRequestHandler):
         raw = str(body['path']).strip().strip('"')
         p_in = Path(raw)
         if p_in.is_dir():
-            # 选文件夹就优先用里面的 regulation.bin；没有再按 .bin 列表走
+            # 路径选择器点的是文件夹：只认里面的 regulation.bin，没有就报错
             direct = p_in / 'regulation.bin'
-            if direct.is_file():
-                bins = [direct]
-            else:
-                bins = sorted(x for x in p_in.glob('*.bin') if x.is_file()) or sorted(p_in.glob('*/*.bin'))
-            if not bins:
-                return _json(self, {'ok': False, 'error': f'这个文件夹里没有 .bin：{p_in}'})
-            if len(bins) > 1:
-                return _json(self, {'ok': False, 'needChoose': True,
-                                    'bins': [str(x) for x in bins]})
-            p_in = bins[0]
+            if not direct.is_file():
+                return _json(self, {'ok': False,
+                                    'error': f'这个文件夹里没有 regulation.bin：{p_in}'})
+            p_in = direct
         if not p_in.exists():
             return _json(self, {'ok': False, 'error': f'找不到：{p_in}'})
         p = Project(str(p_in))

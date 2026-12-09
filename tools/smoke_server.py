@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -107,7 +108,26 @@ def main() -> int:
             except Exception:  # noqa: BLE001
                 time.sleep(0.5)
         print(f'/api3/detect_bin HTTP {det_code} -> path={det.get("path")!r}')
-        if code != 200 or ver_code != 200 or not ver.get('ok') or det_code != 200 or not det.get('ok'):
+
+        # 路径选择器的目录列表：列一下仓库根目录，必须能回 ok
+        brw_code = 0
+        brw = {}
+        q = urllib.parse.quote(str(ROOT), safe='')
+        for _ in range(10):
+            try:
+                with urllib.request.urlopen(f'http://127.0.0.1:{port}/api3/browse?path={q}', timeout=10) as r:
+                    brw_code = r.status
+                    brw = json.loads(r.read().decode('utf-8'))
+                break
+            except urllib.error.HTTPError as e:
+                brw_code = e.code
+                break
+            except Exception:  # noqa: BLE001
+                time.sleep(0.5)
+        print(f'/api3/browse HTTP {brw_code} -> path={brw.get("path")!r} dirs={len(brw.get("dirs") or [])}')
+        if code != 200 or ver_code != 200 or brw_code != 200 or not brw.get('ok'):
+            return 1
+        if not ver.get('ok') or det_code != 200 or not det.get('ok'):
             return 1
         if __version__ and ver.get('version') != __version__:
             print(f'版本不一致：/api3/version={ver.get("version")!r} app/version.py={__version__!r}')

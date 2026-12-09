@@ -1823,26 +1823,13 @@ function adoptTree(t) {
   renderAll();
 }
 
+/* ---------- 打开 bin：输入框有路径就直接开；空着弹应用内路径选择 ---------- */
 async function openBin() {
   const inp = $('binPath');
-  let path = inp.value.trim();
-  // 没填路径：先自动识别游戏目录里的 regulation.bin（Steam），识别不到再弹系统对话框
-  if (!path) {
-    path = await detectBinPath();
-    if (path) inp.value = path;
-  }
-  if (!path) { pickBinPath(); return; }
+  const path = inp.value.trim();
+  if (!path) { openPicker(); return; }
   await guard($('btnOpen'), async () => {
     const r = await api('/api3/open', { path });
-    if (r && r.needChoose && r.bins) {
-      openModal({
-        title: '这个文件夹里有多个 bin，选一个',
-        body: '<div class="dlist" style="position:static;max-height:50vh;box-shadow:none">'
-          + r.bins.map(b => `<div class="aitem" data-bin="${esc(b)}">${esc(b)}</div>`).join('') + '</div>',
-        foot: [{ label: '取消', onClick: closeModal }],
-      });
-      return;
-    }
     if (!r || r.ok !== true) { inp.classList.add('bad'); toast((r && r.error) || '打开失败', 'err'); return; }
     inp.classList.remove('bad');
     adoptTree(r);
@@ -1860,45 +1847,101 @@ async function detectBinPath() {
   }
 }
 
-/* ---------- 打开 bin：没有路径时用系统文件对话框（桌面版） ---------- */
-function canPickPath() {
-  return !!(window.pywebview && window.pywebview.api && window.pywebview.api.pick_path);
+/* 路径选择器：一个列表里同时列出子文件夹和 .bin 文件。
+   单击选中，双击文件夹进入 / 双击 bin 直接打开。底部「打开」：
+   - 选的是 bin    → 直接加载
+   - 选的是文件夹 → 用里面的 regulation.bin，没有就报错 */
+let PICKD = { path: '', parent: '', sel: null };
+
+function joinPath(base, name) {
+  const sep = /^[A-Za-z]:$/.test(base) || base.includes('\\') ? '\\' : '/';
+  return base.replace(/[\\/]+$/, '') + sep + name;
 }
 
-/** 弹系统「选 bin 文件」框；浏览器模式退回手填路径。 */
-function pickBinPath() {
-  if (!canPickPath()) {
-    const inp = $('binPath');
-    inp.classList.add('bad'); inp.focus();
-    toast('浏览器模式不能弹系统选择框：请把 bin 路径（或它所在的文件夹）粘进输入框；桌面版能直接选文件', 'warn');
-    return;
-  }
-  doPickBin();
+function fmtSize(n) {
+  n = Number(n) || 0;
+  return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB'
+    : n >= 1024 ? Math.round(n / 1024) + ' KB' : n + ' B';
 }
 
-async function doPickBin() {
-  let p = '';
-  try {
-    p = await window.pywebview.api.pick_path('file');
-  } catch (e) {
-    toast('系统对话框没开起来：' + (e && e.message || e), 'err');
-    return;
-  }
-  if (!p) return;                    // 用户取消，什么都不做
-  $('binPath').value = p;
-  openBin();
+async function openPicker() {
+  const auto = await detectBinPath();
+  openModal({
+    title: '选择 regulation.bin（选文件，或选它所在的文件夹）',
+    body: '<div class="pickbar">'
+      + '<button type="button" class="btn" id="pickUp" title="上一级">↑ 上级</button>'
+      + '<input id="pickPath" class="inp mono" type="text" spellcheck="false" placeholder="路径">'
+      + '<button type="button" class="btn" id="pickGo">转到</button>'
+      + '</div><div class="pickroots" id="pickRoots"></div><div class="picklist" id="pickList"></div>',
+    foot: [
+      { label: '打开', cls: 'primary', id: 'pickOpen', disabled: true, onClick: () => pickerOpen() },
+      { label: '取消', onClick: closeModal },
+    ],
+    wide: true,
+  });
+  $('pickGo').addEventListener('click', () => loadPicker($('pickPath').value.trim()));
+  $('pickPath').addEventListener('keydown', ev => {
+    if (ev.key !== 'Enter') return;
+    ev.preventDefault();
+    loadPicker($('pickPath').value.trim());
+  });
+  $('pickUp').addEventListener('click', () => { if (PICKD.parent) loadPicker(PICKD.parent); });
+  const list = $('pickList');
+  list.addEventListener('click', ev => {
+    const row = ev.target.closest('.prow');
+    if (row && row.dataset.path) selectRow(row);
+  });
+  list.addEventListener('dblclick', ev => {
+    const row = ev.target.closest('.prow');
+    if (!row) return;
+    if (row.dataset.kind === 'bin') pickerOpen();
+    else if (row.dataset.path) loadPicker(row.dataset.path);
+  });
+  await loadPicker(auto ? auto.replace(/[\\/][^\\/]+$/, '') : '');
 }
 
-$('modalBody').addEventListener('click', ev => {
-  const it = ev.target.closest('.aitem[data-bin]');
-  if (!it) return;
-  const bin = it.dataset.bin;
-  const base = $('binPath').value.trim().replace(/[\\/]+$/, '');
-  const full = /^[A-Za-z]:[\\/]/.test(bin) || bin.startsWith('\\\\') ? bin : (base + '\\' + bin);
+function selectRow(row) {
+  $('pickList').querySelectorAll('.prow.sel').forEach(x => x.classList.remove('sel'));
+  row.classList.add('sel');
+  PICKD.sel = { kind: row.dataset.kind, path: row.dataset.path };
+  const ok = $('pickOpen');
+  if (ok) ok.disabled = false;
+}
+
+async function loadPicker(p) {
+  const list = $('pickList');
+  const r = await api('/api3/browse?path=' + encodeURIComponent(p || ''));
+  if (!r || r.ok !== true) { toast((r && r.error) || '读目录失败', 'err'); return; }
+  PICKD = { path: r.path, parent: r.parent || '', sel: null };
+  $('pickPath').value = r.path;
+  const roots = $('pickRoots');
+  roots.innerHTML = (r.roots || []).map(x =>
+    `<button type="button" class="btn tiny" data-root="${esc(x)}">${esc(x.replace(/[\\/]+$/, ''))}</button>`).join('');
+  roots.onclick = ev => {
+    const b = ev.target.closest('button[data-root]');
+    if (b) loadPicker(b.dataset.root);
+  };
+  const rows = [];
+  if (r.parent) rows.push(`<div class="prow" data-kind="up" data-path="${esc(r.parent)}"><span class="ic">↑</span><span class="nm">上级目录</span></div>`);
+  (r.dirs || []).forEach(d => rows.push(`<div class="prow" data-kind="dir" data-path="${esc(joinPath(r.path, d))}"><span class="ic">📁</span><span class="nm">${esc(d)}</span></div>`));
+  (r.bins || []).forEach(([n, sz]) => rows.push(`<div class="prow" data-kind="bin" data-path="${esc(joinPath(r.path, n))}"><span class="ic">📄</span><span class="nm">${esc(n)}</span><span class="sz">${esc(fmtSize(sz))}</span></div>`));
+  list.innerHTML = rows.length ? rows.join('') : '<div class="prow muted">（这个目录里没有子文件夹或 .bin）</div>';
+  const ok = $('pickOpen');
+  if (ok) ok.disabled = true;
+  $('pickUp').disabled = !r.parent;
+}
+
+async function pickerOpen() {
+  const sel = PICKD.sel;
+  if (!sel) return;
+  const r = await api('/api3/open', { path: sel.path });
+  if (!r || r.ok !== true) { toast((r && r.error) || '打开失败', 'err'); return; }
   closeModal();
-  $('binPath').value = full;
-  openBin();
-});
+  $('binPath').value = sel.path;
+  $('binPath').classList.remove('bad');
+  adoptTree(r);
+  toast('已打开（改动都在副本上，点保存才写 bin）', 'ok');
+}
 
 /* ============================================================
    总渲染
