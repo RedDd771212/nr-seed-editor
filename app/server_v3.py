@@ -99,6 +99,44 @@ def attach_extra_of(aid: int) -> list:
     return list(attach_tiles_extra().get(int(aid), []))
 
 
+def _attach_override_names() -> dict:
+    """人工登记（点位 → 新增点位）里填过的名字：{attachId(int): 名字}。"""
+    try:
+        pts = json.loads(ATTACH_OVR_FILE.read_text(encoding='utf-8')).get('points') or {}
+    except Exception:  # noqa: BLE001
+        return {}
+    out = {}
+    for k, v in pts.items():
+        try:
+            nm = (v or {}).get('name') or ''
+            if nm:
+                out[int(k)] = str(nm)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _unknown_attaches(p: Project) -> list:
+    """spot 行引用了、但坐标表里没有（也没在人工校准表里）的 attachId：[{id, count}]。
+
+    别人用别的版本 / 别的 mod 的 bin 时，这里会冒出来；不提示的话地图上会静默少圈。
+    """
+    try:
+        overrides = p.attach_overrides() or {}
+    except Exception:  # noqa: BLE001
+        overrides = {}
+    cnt = {}
+    for sp in (getattr(p.model, 'spots', None) or ()):
+        try:
+            aid = int(sp.get('attachId') or 0)
+        except (TypeError, ValueError):
+            continue
+        if not aid or aid in p.model.attach or aid in overrides:
+            continue
+        cnt[aid] = cnt.get(aid, 0) + 1
+    return [{'id': k, 'count': v} for k, v in sorted(cnt.items())]
+
+
 def attach_is_calibrated(p, aid: int) -> bool:
     """是否校准过：在任一地形的 attachPool 里，或有坐标修正（overrides）。"""
     if not p:
@@ -213,12 +251,13 @@ def _attach_list_payload(p: Project) -> dict:
             'new': [{'tile': t, 'name': label(t)} for t in new],
         })
         param_ids.add(aid)
+    ovnames = _attach_override_names()
     for aid, ov in overrides.items():
         aid = int(aid)
         if aid in param_ids or not ov:
             continue
         points.append({
-            'id': aid, 'name': '', 'grid': [0, 0],
+            'id': aid, 'name': ovnames.get(aid, ''), 'grid': [0, 0],
             'world': [round(ov[0], 1), round(ov[1], 1)],
             'orig': None, 'size': None,
             'calibrated': True, 'isNew': True,
@@ -871,6 +910,8 @@ def _tree() -> dict:
         'nightBosses': [{'id': int(b), 'modifier': int(m), 'name': boss_label(b)}
                         for b, m in sorted(p.boss_modifier().items())],
         'anchors': anchors,
+        # 种子里引用了、坐标表里没有的 attachId（别人 bin / 新版本 DLC 最常见）
+        'unknownAttach': _unknown_attaches(p),
         'playareas': _playarea_options(),
         # flag 语义图例（只放已确定的；UI 上给自建插入当选项提示）
         'eventPresets': event_preset_meta(),
@@ -892,6 +933,13 @@ def _tree() -> dict:
         keep = [r for r in pt.spots
                 if lay_ids is None or int(r.get('attachId') or 0) in lay_ids]
         spots = [_spot_payload(r) for r in keep]
+        ovnames = _attach_override_names()
+        for sp in spots:            # 未登记 attach：显示名称表里登记过的名字
+            if not sp.get('attachName'):
+                try:
+                    sp['attachName'] = ovnames.get(int(sp.get('attachId') or 0), '')
+                except (TypeError, ValueError):
+                    pass
         for sp, xy in zip(spots, render.layout(spots)):
             if xy:
                 sp['px'], sp['py'] = xy

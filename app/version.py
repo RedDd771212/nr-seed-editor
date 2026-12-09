@@ -8,6 +8,6 @@
 打包时 PyInstaller 会顺着 import 把它收进 exe。
 """
 
-__version__ = '3.4.2'
+__version__ = '3.5.0'
 
 APP_NAME = 'NR 地图种子编辑器'

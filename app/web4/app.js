@@ -803,10 +803,41 @@ function syncChrome() {
   const s = curSet();
   $('stSel').textContent = (s ? `set ${s.sid}` : '没有选中 set')
     + (T.selPid != null ? ` · pid ${T.selPid}` : '');
+  updateUnknownAttach();
 }
 
-function renderLayerBar() {
-  const bar = $('layerBar');
+/** 顶栏提示：种子里引用了、坐标表里没有的 attachId（别人 bin / 新版本 DLC 最常见）。 */
+function updateUnknownAttach() {
+  const btn = $('btnUnknown');
+  if (!btn) return;
+  const list = (T && T.ok && T.unknownAttach) || [];
+  btn.hidden = !list.length;
+  if (!list.length) return;
+  btn.textContent = `⚠ ${list.length} 个未登记 attach 点`;
+  btn.title = '这些 attachId 不在坐标表里（地图上不会画圈）；点开看编号，去名称表登记';
+}
+
+function openUnknownAttach() {
+  const list = (T && T.ok && T.unknownAttach) || [];
+  if (!list.length) return;
+  const rows = list.map(x => `<tr><td class="mono">${x.id}</td><td>${x.count}</td></tr>`).join('');
+  openModal({
+    title: `未登记的 attach 点（${list.length} 个）`,
+    body: '<div class="hint">这些 attach 点出现在这个 bin 的种子里，但坐标表（SmallBaseAndSpotAttachPoint）里没有，'
+      + '所以地图上不会画圈；不影响打开和保存。<br>'
+      + '处理办法：去「名称表 → 点位 → ＋ 新增点位」，填编号和名字，然后在地图上点一下校准；'
+      + '校准之后这里不再提示，地图上也恢复画圈。</div>'
+      + '<div class="tblwrap" style="max-height:46vh"><table class="tbl">'
+      + '<thead><tr><th>attachId</th><th>被引用次数</th></tr></thead><tbody>' + rows + '</tbody></table></div>',
+    foot: [
+      { label: '去名称表点位', cls: 'primary', onClick: () => { closeModal(); openNames('point'); } },
+      { label: '关闭', onClick: closeModal },
+    ],
+  });
+}
+$('btnUnknown').addEventListener('click', openUnknownAttach);
+
+function renderLayerBar() {  const bar = $('layerBar');
   const lays = (T && T.ok && T.layers) || ['surface'];
   bar.hidden = lays.length < 2;
   for (const b of bar.querySelectorAll('.lay')) {
