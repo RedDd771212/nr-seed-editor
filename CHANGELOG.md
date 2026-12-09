@@ -3,6 +3,17 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号用 [语义化](https://semver.org/lang/zh-CN/)。
 
+## [3.6.0] - 2026-12-09
+
+### 新增
+
+- **新增特异地形问卷**：「名称表」右边的「新增特异地形」按钮，把新地形需要的信息做成一张表：
+  - 身份：rare 编号、显示名称、档案 key、地形参数名（`[Xxx]`）、地图类型 flag（默认 7600+N / 10+N，可手填）
+  - 底图与坐标：底图 PNG（提交时复制到 `assets/map/`）、坐标布局（跟现有某张图同布局 / 新布局填 4 个世界角点）
+  - 可选：缩圈 id、常见建筑位 attachPool、地下层 B1 底图、成组点 groups、备注
+  - 保存后写进 `src/data/maps.json`，并弹出「还要接线」的清单（RAREMAP_NAMES / MAPTYPE_FLAGS / TERRAIN_OF_RARE 等）
+- 底图尺寸不是 1536×1536 时会提醒（现有 6 张都是这个尺寸）
+
 ## [3.5.0] - 2026-12-09
 
 ### 新增

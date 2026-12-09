@@ -837,6 +837,107 @@ function openUnknownAttach() {
 }
 $('btnUnknown').addEventListener('click', openUnknownAttach);
 
+/* ---------- 新增特异地形：问卷 → maps.json 档案 ---------- */
+
+const TERRAIN_DEFAULTS = [
+  ['limveld', '宁姆韦德（普通）'], ['crater', '火山口（The Crater）'],
+  ['mountaintop', '山顶（Mountaintop）'], ['rotted', '腐败森林（Rotted Woods）'],
+  ['shroud', '隐城（Shrouded City）'], ['great_hollow', '大空洞（Great Hollow）'],
+];
+
+function openNewTerrain() {
+  const maps = (T && T.maps && T.maps.length) ? T.maps.map(m => [m.id, m.name]) : TERRAIN_DEFAULTS;
+  const opts = maps.map(([k, n]) => `<option value="${esc(k)}">${esc(k)} · ${esc(n)}</option>`).join('');
+  openModal({
+    title: '新增特异地形',
+    wide: true,
+    body:
+      '<div class="nt">'
+      + '<h4>一、身份（必填）</h4>'
+      + '<div class="nt2">'
+      + '<label>类型编号 rare<br><input id="ntRare" class="inp sm mono" type="text" value="6" spellcheck="false"></label>'
+      + '<label>显示名称<br><input id="ntName" class="inp sm" type="text" spellcheck="false" placeholder="例：新特异地形"></label>'
+      + '</div>'
+      + '<div class="nt2">'
+      + '<label>档案 key（小写英文/拼音，2–32 位）<br><input id="ntKey" class="inp sm mono" type="text" spellcheck="false" placeholder="newmap"></label>'
+      + '<label>游戏地形参数名<br><input id="ntTerrain" class="inp sm mono" type="text" spellcheck="false" placeholder="[NewMap]"></label>'
+      + '</div>'
+      + '<div class="nt2">'
+      + '<label class="ntchk"><input id="ntAutoFlags" type="checkbox" checked> 地图类型 flag 按 7600+N / 10+N 自动（推荐）</label>'
+      + '<label id="ntFlagBox" class="ntchk">手动：<input id="ntEf" class="inp sm mono" type="text" spellcheck="false" placeholder="eventFlag" disabled> / '
+      + '<input id="ntMod" class="inp sm mono" type="text" spellcheck="false" placeholder="modifier" disabled></label>'
+      + '</div>'
+      + '<h4>二、底图与坐标</h4>'
+      + '<label>底图 PNG 路径（1536×1536；提交时复制到 assets/map/&lt;key&gt;.png，留空=稍后补）<br>'
+      + '<input id="ntBg" class="inp sm mono" type="text" spellcheck="false" placeholder="D:\\path\\to\\map.png" style="width:100%"></label>'
+      + '<div class="nt2">'
+      + '<label>坐标布局<br><select id="ntSameAs" class="sel"><option value="">新布局（填下面的角点）</option>' + opts + '</select>'
+      + '<div class="hint">同现有地图 = 世界坐标完全共用；新布局需要 4 个世界角点。</div></label>'
+      + '<label>新布局世界角点<br><input id="ntCorners" class="inp sm mono" type="text" spellcheck="false" placeholder="x0,z0,x1,z1（左上/右下）" style="width:100%"></label>'
+      + '</div>'
+      + '<h4>三、可选（别人自己填的可以跳过）</h4>'
+      + '<div class="nt2">'
+      + '<label>缩圈 id 列表（playareaIds，逗号分隔）<br><input id="ntPlayareas" class="inp sm mono" type="text" spellcheck="false" placeholder="11000,11001"></label>'
+      + '<label>常见建筑位 attachPool（逗号分隔）<br><input id="ntPool" class="inp sm mono" type="text" spellcheck="false" placeholder="1103,1135,1138"></label>'
+      + '</div>'
+      + '<div class="nt2">'
+      + '<label class="ntchk"><input id="ntTwoLayer" type="checkbox"> 有地下层 B1（双层）</label>'
+      + '<label>B1 底图 PNG 路径<br><input id="ntBgUnder" class="inp sm mono" type="text" spellcheck="false" placeholder="留空=还没有" style="width:100%"></label>'
+      + '</div>'
+      + '<label>成组点 groups（JSON，可空）<br><textarea id="ntGroups" class="inp mono" rows="3" spellcheck="false" placeholder=\'{"1":{"rep":1141,"name":"上城属性","members":[1141]} }\' style="width:100%"></textarea></label>'
+      + '<label>备注 / 来源<br><input id="ntNote" class="inp" type="text" spellcheck="false" placeholder="例如：配套 mod 名、谁做的图" style="width:100%"></label>'
+      + '</div>',
+    foot: [
+      { label: '取消', onClick: closeModal },
+      { label: '保存档案', cls: 'primary', onClick: el => guard(el, saveNewTerrain) },
+    ],
+  });
+  const af = $('ntAutoFlags');
+  if (af) af.addEventListener('change', () => {
+    const on = !af.checked;
+    $('ntEf').disabled = !on;
+    $('ntMod').disabled = !on;
+  });
+}
+
+async function saveNewTerrain() {
+  const rare = int($('ntRare').value);
+  if (rare < 0 || rare > 99) { toast('rare 编号填 0–99', 'warn'); return; }
+  const name = $('ntName').value.trim();
+  const key = $('ntKey').value.trim().toLowerCase();
+  const terrain = $('ntTerrain').value.trim();
+  if (!name) { toast('请填显示名称', 'warn'); return; }
+  if (!/^[a-z0-9_]{2,32}$/.test(key)) { toast('档案 key 用小写字母/数字/下划线（2–32 位）', 'warn'); return; }
+  if (!terrain) { toast('请填地形参数名，例如 [NewMap]', 'warn'); return; }
+  const sameAs = $('ntSameAs').value;
+  const corners = $('ntCorners').value.trim();
+  if (!sameAs && !corners) { toast('新布局要填 4 个世界角点，或选一张同布局的现有地图', 'warn'); return; }
+  const payload = {
+    rare, name, key, terrain,
+    autoFlags: $('ntAutoFlags').checked,
+    eventFlag: int($('ntEf').value), modifier: int($('ntMod').value),
+    bg: $('ntBg').value.trim(), sameAs, corners,
+    playareaIds: $('ntPlayareas').value.trim(),
+    attachPool: $('ntPool').value.trim(),
+    twoLayer: $('ntTwoLayer').checked,
+    bgUnder: $('ntBgUnder').value.trim(),
+    groups: $('ntGroups').value.trim(),
+    note: $('ntNote').value.trim(),
+  };
+  const r = await api('/api3/new_terrain', payload);
+  if (!r || !r.ok) { toast((r && r.error) || '保存失败', 'err'); return; }
+  const warn = (r.warnings || []).map(t => `<li>${esc(t)}</li>`).join('');
+  const pend = (r.pending || []).map(t => `<li>${esc(t)}</li>`).join('');
+  openModal({
+    title: `已登记地形 ${r.rare}（${r.key}）`,
+    body: '<div class="hint">档案写进了 src/data/maps.json' + (payload.bg ? '，底图已复制到 assets/map/' + r.key + '.png' : '') + '。</div>'
+      + (warn ? '<div class="hint"><b>提醒：</b><ul>' + warn + '</ul></div>' : '')
+      + '<div class="hint"><b>还要接线（否则界面里选不到 / 用不了）：</b><ul>' + pend + '</ul></div>',
+    foot: [{ label: '知道了', cls: 'primary', onClick: closeModal }],
+  });
+}
+$('btnNewTerrain').addEventListener('click', openNewTerrain);
+
 function renderLayerBar() {  const bar = $('layerBar');
   const lays = (T && T.ok && T.layers) || ['surface'];
   bar.hidden = lays.length < 2;

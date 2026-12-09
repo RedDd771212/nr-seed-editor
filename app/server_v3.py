@@ -99,6 +99,162 @@ def attach_extra_of(aid: int) -> list:
     return list(attach_tiles_extra().get(int(aid), []))
 
 
+def _png_size(path: Path) -> tuple[int, int] | None:
+    """读 PNG 的 IHDR 宽高（不依赖 Pillow）。"""
+    try:
+        with open(path, 'rb') as f:
+            head = f.read(24)
+    except OSError:
+        return None
+    if len(head) < 24 or head[:8] != b'\x89PNG\r\n\x1a\n' or head[12:16] != b'IHDR':
+        return None
+    return (int.from_bytes(head[16:20], 'big'), int.from_bytes(head[20:24], 'big'))
+
+
+def _int_list(raw) -> list:
+    """「1,2 3」→ [1,2,3]；坏值跳过。"""
+    out = []
+    for tok in str(raw or '').replace('，', ',').replace(' ', ',').split(','):
+        tok = tok.strip()
+        if not tok:
+            continue
+        try:
+            out.append(int(tok))
+        except ValueError:
+            continue
+    return out
+
+
+def _new_terrain_save(body: dict) -> dict:
+    """「新增特异地形」问卷落盘：写 maps.json 新档案（+ 复制底图），返回待接线清单。"""
+    key = str(body.get('key') or '').strip().lower()
+    if not re.fullmatch(r'[a-z0-9_]{2,32}', key):
+        return {'ok': False, 'error': '档案 key 只能用小写字母/数字/下划线（2–32 位）'}
+    name = str(body.get('name') or '').strip()
+    terrain = str(body.get('terrain') or '').strip()
+    if not name:
+        return {'ok': False, 'error': '请填显示名称'}
+    if not terrain:
+        return {'ok': False, 'error': '请填地形参数名（如 [NewMap]）'}
+    try:
+        rare = int(body.get('rare'))
+    except (TypeError, ValueError):
+        return {'ok': False, 'error': 'rare 编号必须是整数'}
+    try:
+        data = json.loads(MAPS_FILE.read_text(encoding='utf-8'))
+    except Exception:  # noqa: BLE001
+        return {'ok': False, 'error': 'maps.json 读不出来'}
+    maps = data.setdefault('maps', {})
+    if key in maps:
+        return {'ok': False, 'error': f'档案 key「{key}」已经存在了'}
+    used = set(range(0, 6))          # 现有 6 种：0..5（见 RAREMAP_NAMES）
+    for v in maps.values():
+        try:
+            used.add(int((v or {}).get('rare')))
+        except (TypeError, ValueError):
+            continue
+    if rare in used:
+        return {'ok': False, 'error': f'rare 编号 {rare} 已经被占用了（现在是 {sorted(used)}）'}
+
+    warnings = []
+    prof = {'name': name, 'terrain': terrain, 'rare': rare}
+    # 底图：给了路径就复制进 assets/map/
+    bg = str(body.get('bg') or '').strip()
+    if bg:
+        src = Path(bg)
+        if not src.exists() or src.suffix.lower() != '.png':
+            return {'ok': False, 'error': f'底图不存在或不是 .png：{bg}'}
+        dst = ASSETS / 'map' / f'{key}.png'
+        if dst.exists():
+            return {'ok': False, 'error': f'assets/map/{key}.png 已经存在了，换个档案 key'}
+        size = _png_size(src)
+        if size and size != (1536, 1536):
+            warnings.append(f'底图是 {size[0]}×{size[1]}，现有 6 张都是 1536×1536；不是这个尺寸的话缩放/坐标会对不上')
+        (ASSETS / 'map').mkdir(parents=True, exist_ok=True)
+        import shutil
+        shutil.copy2(src, dst)
+        prof['bg'] = f'{key}.png'
+    else:
+        warnings.append('没给底图：档案先占位，assets/map/ 里补上 <key>.png 才能显示')
+        prof['bg'] = f'{key}.png'
+
+    # 坐标：同现有地图 / 新布局（世界角点）
+    same_as = str(body.get('sameAs') or '').strip()
+    if same_as:
+        if same_as not in maps:
+            return {'ok': False, 'error': f'参考地图「{same_as}」不存在'}
+        prof['sameAs'] = same_as
+    else:
+        corners = _int_list(body.get('corners'))
+        if len(corners) != 4:
+            return {'ok': False, 'error': '新布局要填 4 个世界坐标：左上 X、左上 Z、右下 X、右下 Z'}
+        prof['calib'] = {'x0': corners[0], 'z0': corners[1],
+                         'x1': corners[2], 'z1': corners[3]}
+        warnings.append('新布局的 4 个世界角点已记下，但编辑器目前坐标是全局 OX/OZ —— 这块要接线才能画准')
+
+    # 地图类型 flag：默认 7600+N / 10+N
+    if bool(body.get('autoFlags', True)):
+        prof['eventFlag'] = 7600 + rare
+        prof['modifier'] = 10 + rare
+    else:
+        try:
+            prof['eventFlag'] = int(body.get('eventFlag'))
+            prof['modifier'] = int(body.get('modifier'))
+        except (TypeError, ValueError):
+            return {'ok': False, 'error': '手动填的 eventFlag / modifier 必须是整数'}
+
+    pool = _int_list(body.get('attachPool'))
+    if pool:
+        prof['attachPool'] = pool
+    playareas = _int_list(body.get('playareaIds'))
+    if playareas:
+        prof['playareaIds'] = playareas
+
+    if bool(body.get('twoLayer')):
+        b1 = str(body.get('bgUnder') or '').strip()
+        if b1:
+            src = Path(b1)
+            if not src.exists() or src.suffix.lower() != '.png':
+                return {'ok': False, 'error': f'地下层底图不存在或不是 .png：{b1}'}
+            dst = ASSETS / 'map' / f'{key}_b1.png'
+            if dst.exists():
+                return {'ok': False, 'error': f'assets/map/{key}_b1.png 已经存在了'}
+            import shutil
+            shutil.copy2(src, dst)
+            prof['bgUnder'] = f'{key}_b1.png'
+            prof['layers'] = ['surface', 'under']
+        else:
+            warnings.append('勾了双层但没给 B1 底图：先按单层处理')
+
+    groups_raw = str(body.get('groups') or '').strip()
+    if groups_raw:
+        try:
+            groups = json.loads(groups_raw)
+            if isinstance(groups, dict) and groups:
+                prof['groups'] = groups
+        except json.JSONDecodeError:
+            warnings.append('成组点那栏不是合法 JSON，忽略了')
+
+    note = str(body.get('note') or '').strip()
+    if note:
+        prof['note'] = note
+
+    maps[key] = prof
+    MAPS_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    _MAPS_CACHE['mtime'] = None
+    return {
+        'ok': True, 'key': key, 'rare': rare,
+        'warnings': warnings,
+        'pending': [
+            f'把 {rare} 加进 RAREMAP_NAMES（名字「{name}」）',
+            f'把 {7600 + rare if prof.get("eventFlag") else rare} 加进 MAPTYPE_FLAGS，否则地图类型行会被当成事件行',
+            f'把「{terrain}」加进 TERRAIN_OF_RARE → {rare}',
+            '「新建 set」现在卡在 find_official_set：要么拿别的 set 当模板，要么先建普通 set 再改组合',
+            '给空 set 加第一行地点（选 attach + tile + 变体）的入口还没做',
+        ],
+    }
+
+
 def _attach_override_names() -> dict:
     """人工登记（点位 → 新增点位）里填过的名字：{attachId(int): 名字}。"""
     try:
@@ -1431,6 +1587,8 @@ class Handler(BaseHTTPRequestHandler):
                         json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
                     _AT_CACHE['mtime'] = None
                     return _json(self, {'ok': True, 'count': len(out)})
+                if self.path == '/api3/new_terrain':
+                    return _json(self, _new_terrain_save(body))
                 if self.path == '/api3/attach_calib':
                     p = STATE['project']
                     if not p:

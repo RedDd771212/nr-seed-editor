@@ -731,3 +731,16 @@ body.busy #topbar::after { opacity: 1; width: 100%; animation: sweep 1.1s linear
 .prow:hover { background: rgba(255, 255, 255, .045); }
 .prow.sel { background: rgba(216, 180, 90, .16); outline: 1px solid rgba(216, 180, 90, .55); outline-offset: -1px; }
 .prow.muted { color: var(--muted); cursor: default; }
+
+/* ---------- 新增特异地形（问卷表单） ---------- */
+.nt h4 { margin: 12px 0 6px; font: 600 13px/1.2 var(--sans); color: var(--accent); }
+.nt h4:first-child { margin-top: 0; }
+.nt label { display: block; color: var(--text); font-size: 12px; }
+.nt .nt2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; margin-bottom: 8px; }
+.nt .nt2 label { min-width: 0; }
+.nt .ntchk { display: flex; align-items: center; gap: 6px; padding-top: 16px; }
+.nt .inp, .nt .sel { width: 100%; }
+.nt .inp.sm { height: 24px; }
+.nt .hint { color: var(--muted); }
+.nt .ntchk { white-space: nowrap; flex-wrap: wrap; }
+.nt .ntchk .inp { width: 110px; }
