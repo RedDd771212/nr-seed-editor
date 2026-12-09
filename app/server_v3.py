@@ -30,6 +30,11 @@ from app.core.patternset import (                             # noqa: E402
 from app.core.pswriter import Session, save_to_bin            # noqa: E402
 from app.core import render                                   # noqa: E402
 
+try:                                                          # noqa: E402
+    from app.version import __version__ as VERSION, APP_NAME
+except ImportError:            # 直接 python app\server_v3.py 时（app 目录进 sys.path[0]）
+    from version import __version__ as VERSION, APP_NAME      # noqa: F401
+
 WEB = ROOT / 'app' / 'web4'
 ASSETS = ROOT / 'assets'
 MAPS_FILE = ROOT / 'src' / 'data' / 'maps.json'
@@ -1075,6 +1080,8 @@ class Handler(BaseHTTPRequestHandler):
             if f.exists():
                 return _file(self, f, 'image/png')
             return _json(self, {'error': 'no pin'}, 404)
+        if path == '/api3/version':
+            return _json(self, {'ok': True, 'name': APP_NAME, 'version': VERSION})
         if path == '/api3/tree':
             return _json(self, _tree())
         if path == '/api3/map.png':
@@ -1333,7 +1340,12 @@ class Handler(BaseHTTPRequestHandler):
         raw = str(body['path']).strip().strip('"')
         p_in = Path(raw)
         if p_in.is_dir():
-            bins = sorted(x for x in p_in.glob('*.bin') if x.is_file()) or sorted(p_in.glob('*/*.bin'))
+            # 选文件夹就优先用里面的 regulation.bin；没有再按 .bin 列表走
+            direct = p_in / 'regulation.bin'
+            if direct.is_file():
+                bins = [direct]
+            else:
+                bins = sorted(x for x in p_in.glob('*.bin') if x.is_file()) or sorted(p_in.glob('*/*.bin'))
             if not bins:
                 return _json(self, {'ok': False, 'error': f'这个文件夹里没有 .bin：{p_in}'})
             if len(bins) > 1:

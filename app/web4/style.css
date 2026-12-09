@@ -64,9 +64,23 @@ body.busy #topbar::after { opacity: 1; width: 100%; animation: sweep 1.1s linear
 
 .brand { display: flex; align-items: center; gap: 7px; color: var(--accent); font-weight: 600; font-size: 14px; letter-spacing: .06em; }
 .brand span { color: var(--text); }
+.brand .ver {
+  font: 11px/1 var(--mono);
+  color: var(--muted);
+  letter-spacing: 0;
+  cursor: pointer;
+  padding: 2px 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.brand .ver:hover { color: var(--accent); border-color: var(--accent); }
 
 .openbox { display: flex; align-items: center; gap: 6px; flex: 1 1 420px; min-width: 180px; max-width: 620px; }
 .openbox .inp { flex: 1 1 auto; min-width: 0; }
+
+/* ---------- 打开 bin：选文件 / 选文件夹 ---------- */
+.pickrow { display: flex; gap: 10px; flex-wrap: wrap; }
+.pickhint { margin: 12px 0 0; }
 
 #status { display: flex; align-items: center; gap: 10px; font-size: 12px; white-space: nowrap; overflow: hidden; }
 #stBin { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }

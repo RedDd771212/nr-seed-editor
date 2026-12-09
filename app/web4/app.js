@@ -2,7 +2,7 @@
 /* ============================================================
    NR 地图种子编辑器 · web4
    纯原生 JS（ES2020+）：无框架、无构建、无外链。
-   接口契约见 docs/UI重构_MiniMax任务书.md 第 4 / 5 节。
+   接口契约见 app/server_v3.py 里的 /api3 路由。版本号见 app/version.py。
    ============================================================ */
 
 const $ = id => document.getElementById(id);
@@ -1826,7 +1826,7 @@ function adoptTree(t) {
 async function openBin() {
   const inp = $('binPath');
   const path = inp.value.trim();
-  if (!path) { inp.classList.add('bad'); toast('先填 bin 路径', 'warn'); inp.focus(); return; }
+  if (!path) { pickBinPath(); return; }
   await guard($('btnOpen'), async () => {
     const r = await api('/api3/open', { path });
     if (r && r.needChoose && r.bins) {
@@ -1843,6 +1843,45 @@ async function openBin() {
     adoptTree(r);
     toast('已打开（改动都在副本上，点保存才写 bin）', 'ok');
   });
+}
+
+/* ---------- 打开 bin 前的路径选择（桌面版弹系统对话框） ---------- */
+function canPickPath() {
+  return !!(window.pywebview && window.pywebview.api && window.pywebview.api.pick_path);
+}
+
+/** 没填路径 / 点了「选…」：桌面版弹「选文件 / 选文件夹」，浏览器模式退回手填。 */
+function pickBinPath() {
+  if (!canPickPath()) {
+    const inp = $('binPath');
+    inp.classList.add('bad'); inp.focus();
+    toast('浏览器模式不能弹系统选择框：请把 bin 路径（或它所在的文件夹）粘进输入框；桌面版才能点「选…」', 'warn');
+    return;
+  }
+  openModal({
+    title: '打开哪个 regulation.bin？',
+    body: '<div class="pickrow">'
+      + '<button type="button" class="btn" id="pickFileBtn">选择 bin 文件</button>'
+      + '<button type="button" class="btn" id="pickFolderBtn">选择文件夹</button>'
+      + '</div><p class="muted pickhint">选文件夹时优先用里面的 regulation.bin；如果不止一个 bin 会再让你挑。</p>',
+    foot: [{ label: '取消', onClick: closeModal }],
+  });
+  $('pickFileBtn').addEventListener('click', () => doPickBin('file'));
+  $('pickFolderBtn').addEventListener('click', () => doPickBin('folder'));
+}
+
+async function doPickBin(kind) {
+  let p = '';
+  try {
+    p = await window.pywebview.api.pick_path(kind);
+  } catch (e) {
+    toast('系统对话框没开起来：' + (e && e.message || e), 'err');
+    return;
+  }
+  if (!p) return;                    // 用户取消，什么都不做
+  closeModal();
+  $('binPath').value = p;
+  openBin();
 }
 
 $('modalBody').addEventListener('click', ev => {
@@ -2951,6 +2990,7 @@ $('modalBody').addEventListener('change', ev => {
    启动
    ============================================================ */
 $('btnOpen').addEventListener('click', openBin);
+$('btnBrowse').addEventListener('click', () => pickBinPath());
 $('binPath').addEventListener('keydown', ev => { if (ev.key === 'Enter') openBin(); });
 $('binPath').addEventListener('input', () => $('binPath').classList.remove('bad'));
 $('btnSave').addEventListener('click', () => {
@@ -3246,8 +3286,30 @@ applyLayout();
 
 window.addEventListener('resize', () => { fit(); syncPickerBottom(); });
 
+/* ---------- 版本号（来源：app/version.py → GET /api3/version） ---------- */
+let VER = '';
+async function initVersion() {
+  const r = await api('/api3/version');
+  const tag = $('verTag');
+  if (!tag) return;
+  if (r && r.ok && r.version) {
+    VER = r.version;
+    tag.textContent = 'v' + r.version;
+    document.title = (r.name || 'NR 地图种子编辑器') + ' v' + r.version;
+  }
+}
+$('verTag').addEventListener('click', () => {
+  openModal({
+    title: '版本',
+    body: '<p style="margin:4px 0 10px">版本 <b class="mono">v' + esc(VER || '?') + '</b></p>'
+      + '<p class="muted" style="margin:0">自动更新：后续版本接入，这一版只显示当前版本号。</p>',
+    foot: [{ label: '知道了', onClick: closeModal }],
+  });
+});
+
 (async function boot() {
   fit();
+  await initVersion();
   const t = await api('/api3/tree');
   if (t && t.ok) T = t;
   renderAll();
