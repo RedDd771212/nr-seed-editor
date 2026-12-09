@@ -49,6 +49,10 @@
         <span id="histInfo" class="muted"></span>
       </div>
     </aside>
+    <!-- 左栏分隔条：拖动改宽度，双击恢复默认，中间的箭头折叠 / 展开 -->
+    <div class="splitter" id="spL" title="拖动改左栏宽度 · 双击恢复默认">
+      <button type="button" class="spbtn" id="spLBtn" title="折叠左栏">‹</button>
+    </div>
 
     <!-- ===== 中栏：地图 ===== -->
     <section id="mid">
@@ -62,15 +66,31 @@
           <canvas id="map" width="1536" height="1536"></canvas>
           <canvas id="hl" width="1536" height="1536"></canvas>
           <div id="mapHint" class="maphint">打开 regulation.bin 开始</div>
+          <div id="mapTip" class="maptip" hidden></div>
+          <div id="zoomBar" class="zoombar" hidden>
+            <button id="zmOut" class="iconbtn" type="button" title="缩小">－</button>
+            <span id="zmPct" class="mono">100%</span>
+            <button id="zmIn" class="iconbtn" type="button" title="放大（也可以用滚轮）">＋</button>
+            <button id="zmReset" class="iconbtn" type="button" title="回到全图（双击空白处也行）">⤢</button>
+          </div>
         </div>
       </div>
       <div id="picker" class="picker" hidden></div>
       <div id="foot" class="foot"></div>
     </section>
+    <!-- 右栏分隔条：拖动改宽度，双击恢复默认，中间的箭头折叠 / 展开 -->
+    <div class="splitter" id="spR" title="拖动改右栏宽度 · 双击恢复默认">
+      <button type="button" class="spbtn" id="spRBtn" title="折叠右栏">›</button>
+    </div>
 
     <!-- ===== 右栏：统一详情面板 ===== -->
     <aside id="right">
       <div id="rEmpty" class="empty">先打开 bin</div>
+
+      <div id="setBar" class="secbar" hidden title="折叠 / 展开 set 设置">
+        <button type="button" class="secbar-btn" id="setBarBtn" title="折叠 / 展开 set 设置">▾</button>
+        <span id="setBarTtl" class="secbar-ttl"></span>
+      </div>
 
       <div id="rSet" class="rsec" hidden>
         <div id="setHead"></div>
@@ -85,6 +105,10 @@
         </div>
         <div id="seedList" class="seedlist"></div>
         <div id="setActions" class="actions"></div>
+      </div>
+
+      <div class="splitter v" id="spV" title="拖动改种子列表高度 · 双击恢复默认" hidden>
+        <button type="button" class="spbtn" id="spVBtn" title="折叠 / 展开种子列表">▾</button>
       </div>
 
       <div id="rTabs" class="tabs" hidden></div>

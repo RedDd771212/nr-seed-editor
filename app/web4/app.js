@@ -26,6 +26,8 @@ let PICK = null;           // 底部候选条状态
 let PREVIEW = null;        // {key:'pa1'|'pa2', id} 缩圈悬停预演
 let TAB = 'spots';         // 右栏当前 tab
 let PID_FILTER = '';
+let DRAG = null;                // 主地图拖拽状态
+let SUPPRESS_CLICK_UNTIL = 0;   // 拖动结束后紧跟的那次 click / dblclick 要吞掉
 let FILTER_BIN = null;     // 夜王筛选下拉已按哪个 bin 填过
 let LAST_SEL_PID = null;
 /* 事件预设状态 */
@@ -59,14 +61,25 @@ async function api(path, body) {
   return j;
 }
 
-function toast(msg, kind) {
+/** action = {label, onClick}：给一条「撤销」之类的按钮，带按钮的 toast 停得久一点。 */
+function toast(msg, kind, action) {
   const box = $('toasts');
   const el = document.createElement('div');
   el.className = 'toast' + (kind ? ' ' + kind : '');
   el.textContent = String(msg == null ? '' : msg);
+  let life = 2500;
+  if (action && action.label && action.onClick) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'toast-act';
+    b.textContent = action.label;
+    b.addEventListener('click', () => { el.remove(); action.onClick(); });
+    el.appendChild(b);
+    life = 8000;
+  }
   box.appendChild(el);
   while (box.children.length > 3) box.removeChild(box.firstElementChild);
-  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 220); }, 2500);
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 220); }, life);
 }
 
 /** 包一层：按钮转圈 + 顶栏进度线；异常统一提示，绝不静默失败。 */
@@ -106,6 +119,16 @@ function openModal({ title, body, foot, wide, onClose }) {
   MODAL_ON_CLOSE = onClose || null;
   $('modalMask').hidden = false;
   closeAllDrops();
+  /* 小弹窗自动聚焦：有输入框就聚焦第一个输入框（回车 = 主按钮），否则直接聚焦主按钮，
+     这样「回车确认」不用再去找鼠标。名称表 / 随机表这种大弹窗不抢焦点。 */
+  if (!wide) {
+    // 先找文本 / 数字输入框（回车能直接确认），没有再退到下拉框，最后才是主按钮
+    const first = $('modalBody').querySelector('input:not([type=checkbox]):not([type=hidden]), textarea')
+      || $('modalBody').querySelector('select');
+    const ok = $('modalFoot').querySelector('button.primary, button.danger');
+    const target = first || ok;
+    if (target) { try { target.focus(); } catch (e) { /* noop */ } }
+  }
 }
 function closeModal() {
   const mask = $('modalMask');
@@ -193,12 +216,75 @@ function grpOf(aid) {
 const cv = $('map'), ctx = cv.getContext('2d');
 const hcv = $('hl'), hctx = hcv.getContext('2d');
 
+/* ---------- 视图：zoom=1 全图；放大后可拖拽平移（手感与随机表地图一致） ---------- */
+const VIEW = { zoom: 1, offX: 0, offY: 0, side: 600, dpr: 1 };
+const ZOOM_MAX = 10;
+
+/** CSS 像素 / 地图单位（1536 坐标系） */
+function viewScale() { return VIEW.side / MAP_SIZE * VIEW.zoom; }
+
+function clampView() {
+  const W = MAP_SIZE * viewScale();
+  VIEW.offX = W <= VIEW.side ? (VIEW.side - W) / 2 : clamp(VIEW.offX, VIEW.side - W, 0);
+  VIEW.offY = W <= VIEW.side ? (VIEW.side - W) / 2 : clamp(VIEW.offY, VIEW.side - W, 0);
+}
+
+function redrawMap() { drawBase(); drawOverlay(); }
+
 function fit() {
   const w = $('mapWrap');
-  const s = Math.max(220, Math.floor(Math.min(w.clientWidth, w.clientHeight) - 16));
+  const side = Math.max(220, Math.floor(Math.min(w.clientWidth, w.clientHeight) - 16));
   const box = $('mapBox');
-  box.style.width = s + 'px';
-  box.style.height = s + 'px';
+  box.style.width = side + 'px';
+  box.style.height = side + 'px';
+  // 边长变了（窗口缩放 / 候选条出现）也要保持原来的视野中心，不跳位
+  const s0 = viewScale();
+  const cx = (VIEW.side / 2 - VIEW.offX) / s0, cy = (VIEW.side / 2 - VIEW.offY) / s0;
+  VIEW.side = side;
+  VIEW.dpr = Math.min(2, window.devicePixelRatio || 1);
+  const bw = Math.round(side * VIEW.dpr);
+  if (cv.width !== bw || cv.height !== bw) { cv.width = bw; cv.height = bw; hcv.width = bw; hcv.height = bw; }
+  const s1 = viewScale();
+  if (VIEW.zoom <= 1.0001) VIEW.zoom = 1;
+  VIEW.offX = VIEW.side / 2 - cx * s1; VIEW.offY = VIEW.side / 2 - cy * s1;
+  clampView();
+  redrawMap();
+  syncZoomUi();
+}
+
+/** 以视野中心缩放（按钮 / 键盘用；滚轮是以光标为中心） */
+function zoomBy(f) {
+  const s0 = viewScale();
+  const cx = (VIEW.side / 2 - VIEW.offX) / s0, cy = (VIEW.side / 2 - VIEW.offY) / s0;
+  VIEW.zoom = clamp(VIEW.zoom * f, 1, ZOOM_MAX);
+  const s1 = viewScale();
+  VIEW.offX = VIEW.side / 2 - cx * s1; VIEW.offY = VIEW.side / 2 - cy * s1;
+  clampView();
+  redrawMap(); syncZoomUi(); syncCursor();
+}
+
+function resetView() {
+  VIEW.zoom = 1;
+  clampView();
+  redrawMap(); syncZoomUi(); syncCursor();
+}
+
+function syncZoomUi() {
+  const bar = $('zoomBar');
+  if (!bar) return;
+  bar.hidden = !(T && T.ok);
+  const atMin = VIEW.zoom <= 1.0001, atMax = VIEW.zoom >= ZOOM_MAX - 0.0001;
+  $('zmPct').textContent = Math.round(VIEW.zoom * 100) + '%';
+  $('zmOut').disabled = atMin;
+  $('zmReset').disabled = atMin;
+  $('zmIn').disabled = atMax;
+}
+
+/** 鼠标形状：拖动中 > 指着圈 > 放大后可抓取 > 默认十字 */
+function syncCursor() {
+  if (DRAG && DRAG.moved) cv.style.cursor = 'grabbing';
+  else if (HOVER) cv.style.cursor = 'pointer';
+  else cv.style.cursor = VIEW.zoom > 1.0001 ? 'grab' : 'crosshair';
 }
 
 function indexAnchors() {
@@ -214,24 +300,39 @@ function colorOf(a) {
   return '235,235,240';                        // 其他：白圈
 }
 
-/** 底图只在图片变化时重画；悬停/选中只重画覆盖层（3000 种子也不卡）。 */
-function drawBase() {
-  ctx.clearRect(0, 0, MAP_SIZE, MAP_SIZE);
-  if (IMG) { ctx.drawImage(IMG, 0, 0, MAP_SIZE, MAP_SIZE); return; }
-  const c = 48;
-  for (let y = 0; y < MAP_SIZE; y += c) {
-    for (let x = 0; x < MAP_SIZE; x += c) {
-      ctx.fillStyle = ((x / c + y / c) % 2) ? '#171a1f' : '#1d2128';
-      ctx.fillRect(x, y, c, c);
+/** 底图缺失时的棋盘格 + 提示文字（只画一次，缓存成位图，拖动时直接贴） */
+let FALLBACK_CV = null, FALLBACK_FAIL = null;
+function fallbackCanvas() {
+  if (FALLBACK_CV && FALLBACK_FAIL === IMG_FAIL) return FALLBACK_CV;
+  const c = FALLBACK_CV || document.createElement('canvas');
+  c.width = c.height = MAP_SIZE;
+  const g = c.getContext('2d');
+  const t = 48;
+  for (let y = 0; y < MAP_SIZE; y += t) {
+    for (let x = 0; x < MAP_SIZE; x += t) {
+      g.fillStyle = ((x / t + y / t) % 2) ? '#171a1f' : '#1d2128';
+      g.fillRect(x, y, t, t);
     }
   }
   if (IMG_FAIL) {
-    ctx.fillStyle = 'rgba(138,148,163,.95)';
-    ctx.font = '28px "Microsoft YaHei",sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('地图素材缺失，运行检查环境.bat', MAP_SIZE / 2, MAP_SIZE / 2);
+    g.fillStyle = 'rgba(138,148,163,.95)';
+    g.font = '28px "Microsoft YaHei",sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('地图素材缺失，运行检查环境.bat', MAP_SIZE / 2, MAP_SIZE / 2);
   }
+  FALLBACK_CV = c; FALLBACK_FAIL = IMG_FAIL;
+  return c;
+}
+
+/** 底图只在图片变化时重画；悬停/选中只重画覆盖层（3000 种子也不卡）。 */
+function drawBase() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#171a1f';
+  ctx.fillRect(0, 0, cv.width, cv.height);
+  const s = viewScale() * VIEW.dpr;
+  ctx.setTransform(s, 0, 0, s, VIEW.offX * VIEW.dpr, VIEW.offY * VIEW.dpr);
+  ctx.drawImage(IMG || fallbackCanvas(), 0, 0, MAP_SIZE, MAP_SIZE);
 }
 
 function loadMap() {
@@ -286,6 +387,7 @@ function isSel(c) {
 
 function drawCircles() {
   const PI2 = Math.PI * 2;
+  const k = 1 / VIEW.zoom;        // 圈跟着地图放大，但描边保持屏幕上的粗细
   if (EV_PICK_MODE && T && T.ok && T.map) {
     // 只把「官方出过这个事件」的点位亮出来（槽是替换，不能新增）
     const ox = T.map.ox, oz = T.map.oz;
@@ -296,7 +398,7 @@ function drawCircles() {
       const base = a >= 2000 ? a - 2000 : a;
       if (!slots[base]) continue;
       hctx.strokeStyle = 'rgba(255,180,60,.95)';
-      hctx.lineWidth = 2;
+      hctx.lineWidth = 2 * k;
       hctx.beginPath(); hctx.arc(c.x, c.y, c.r + 6, 0, PI2); hctx.stroke();
     }
   }
@@ -305,26 +407,27 @@ function drawCircles() {
     const sel = isSel(c), hov = HOVER === c;
     if (sel) {
       hctx.strokeStyle = 'rgba(120,200,255,.55)';
-      hctx.lineWidth = 2;
+      hctx.lineWidth = 2 * k;
       hctx.beginPath(); hctx.arc(c.x, c.y, c.r + 7, 0, PI2); hctx.stroke();
     }
     hctx.strokeStyle = sel ? 'rgba(255,255,255,1)'
       : (hov ? `rgba(${c.color},1)` : `rgba(${c.color},.8)`);
-    hctx.lineWidth = sel ? 4.5 : (hov ? 4 : 2.6);
+    hctx.lineWidth = (sel ? 4.5 : (hov ? 4 : 2.6)) * k;
     hctx.beginPath(); hctx.arc(c.x, c.y, c.r, 0, PI2); hctx.stroke();
     if (sel) {
       hctx.strokeStyle = 'rgba(77,163,255,.95)';
-      hctx.lineWidth = 1.5;
+      hctx.lineWidth = 1.5 * k;
       hctx.beginPath(); hctx.arc(c.x, c.y, c.r - 4, 0, PI2); hctx.stroke();
     }
   }
 }
 
 function nearestCircle(x, y) {
+  const pad = 16 / viewScale();     // 点选半径至少 16 CSS px：圈再密、图再小也点得中
   let best = null, bd = 1e9;
   for (const c of CIRCLES) {
     const d = Math.hypot(c.x - x, c.y - y);
-    if (d > c.r + 6) continue;
+    if (d > Math.max(c.r + 6, pad)) continue;
     if (d < bd) { best = c; bd = d; }
   }
   return best;
@@ -377,9 +480,12 @@ function drawAreaMarkers() {
 }
 
 function drawOverlay() {
-  hctx.clearRect(0, 0, MAP_SIZE, MAP_SIZE);
+  hctx.setTransform(1, 0, 0, 1, 0, 0);
+  hctx.clearRect(0, 0, hcv.width, hcv.height);
   buildCircles();
   if (!T || !T.ok || !T.map) return;
+  const s = viewScale() * VIEW.dpr;
+  hctx.setTransform(s, 0, 0, s, VIEW.offX * VIEW.dpr, VIEW.offY * VIEW.dpr);
   drawCircles();
   drawAreaMarkers();
   // 已选的事件位置用橙色十字圈标出来，避免「以为点了 A 其实是 B」
@@ -399,13 +505,85 @@ function drawOverlay() {
   }
 }
 
+/** 屏幕坐标 → 地图坐标（1536 坐标系），随缩放 / 平移换算 */
 function evPos(ev) {
   const r = cv.getBoundingClientRect();
-  return [(ev.clientX - r.left) * cv.width / r.width, (ev.clientY - r.top) * cv.height / r.height];
+  const s = viewScale();
+  return [(ev.clientX - r.left - VIEW.offX) / s, (ev.clientY - r.top - VIEW.offY) / s];
 }
+
+/** 放大后把某个地点圈移到视野中央（右栏点行时用） */
+function focusCircle(row) {
+  if (VIEW.zoom <= 1.0001) return;
+  const c = CIRCLES.find(k => k.kind === 'spot' && int(k.spot.row) === row);
+  if (!c) return;
+  const s = viewScale();
+  VIEW.offX = VIEW.side / 2 - c.x * s;
+  VIEW.offY = VIEW.side / 2 - c.y * s;
+  clampView();
+  redrawMap();
+}
+
+function showMapTip(ev, c) {
+  const tip = $('mapTip');
+  if (!tip) return;
+  if (!c || !c.spot) { tip.hidden = true; return; }
+  const wrap = $('mapWrap').getBoundingClientRect();
+  const v = c.spot;
+  const nm = v.tileName || v.realName || '（未命名）';
+  const vn = v.variantName || (v.variationId ? `变体 ${v.variationId}` : '');
+  tip.textContent = `${nm}${vn ? ' · ' + vn : ''} · attach ${v.attachId != null ? v.attachId : '?'}`;
+  tip.style.left = (ev.clientX - wrap.left) + 'px';
+  tip.style.top = (ev.clientY - wrap.top) + 'px';
+  tip.hidden = false;
+}
+
+cv.addEventListener('wheel', ev => {
+  if (!T || !T.ok) return;
+  ev.preventDefault();
+  const r = cv.getBoundingClientRect();
+  const mx = ev.clientX - r.left, my = ev.clientY - r.top;
+  const s0 = viewScale();
+  const wx = (mx - VIEW.offX) / s0, wy = (my - VIEW.offY) / s0;   // 光标下的地图点，缩放后保持不动
+  const dy = ev.deltaY * (ev.deltaMode === 1 ? 33 : 1);
+  VIEW.zoom = clamp(VIEW.zoom * Math.exp(-dy * 0.0015), 1, ZOOM_MAX);
+  const s1 = viewScale();
+  VIEW.offX = mx - wx * s1;
+  VIEW.offY = my - wy * s1;
+  clampView();
+  redrawMap(); syncZoomUi(); syncCursor();
+}, { passive: false });
+
+cv.addEventListener('pointerdown', ev => {
+  if (ev.button !== 0 || VIEW.zoom <= 1.0001) return;
+  DRAG = { x: ev.clientX, y: ev.clientY, ox: VIEW.offX, oy: VIEW.offY, moved: false };
+  try { cv.setPointerCapture(ev.pointerId); } catch (e) { /* noop */ }
+});
+
+cv.addEventListener('pointermove', ev => {
+  if (!DRAG) return;
+  const dx = ev.clientX - DRAG.x, dy = ev.clientY - DRAG.y;
+  if (!DRAG.moved && Math.hypot(dx, dy) > 4) { DRAG.moved = true; syncCursor(); }
+  if (!DRAG.moved) return;
+  VIEW.offX = DRAG.ox + dx;
+  VIEW.offY = DRAG.oy + dy;
+  clampView();
+  redrawMap();
+});
+
+function endDrag() {
+  if (!DRAG) return;
+  const moved = DRAG.moved;
+  DRAG = null;
+  if (moved) SUPPRESS_CLICK_UNTIL = performance.now() + 250;   // 拖完别顺手选中 / 双击
+  syncCursor();
+}
+cv.addEventListener('pointerup', endDrag);
+cv.addEventListener('pointercancel', endDrag);
 
 cv.addEventListener('click', ev => {
   if (!T || !T.ok) return;
+  if (performance.now() < SUPPRESS_CLICK_UNTIL) return;
   const [x, y] = evPos(ev);
   if (EV_PICK_MODE) {
     // 事件预设的「在地图上点一个点」：只认「官方出过这个事件的位置」（同位置不同 attach 都算）
@@ -426,11 +604,12 @@ cv.addEventListener('click', ev => {
     return;
   }
   const c = nearestCircle(x, y);
-  if (!c) { SEL = null; drawOverlay(); closePicker(); return; }
+  if (!c) { SEL = null; drawOverlay(); renderFoot(); return; }   // 点空白只取消选中，不关候选条
   SEL = { kind: 'spot', row: c.spot.row };         // 点地点：只高亮 + 右栏定位
   // 面板里正选着「需要位置」的事件时，点哪个点就等于把事件位置选在哪个点（和点选按钮一致）
   const em = evMeta()[EV_SEL];
-  if (em && em.spot === 'slot' && c.spot.attachId) {
+  const evSlot = !!(em && em.spot === 'slot' && c.spot.attachId);
+  if (evSlot) {
     const tile = evAllowedTile(c.spot.attachId);
     if (tile) {
       EV_PICK = { attachId: c.spot.attachId, tile: tile, name: '槽 ' + tile };
@@ -442,33 +621,42 @@ cv.addEventListener('click', ev => {
       toast('这个位置官方没出过「' + (em.name || '这个事件') + '」，不能放', 'warn');
     }
   }
+  if (!evSlot && TAB !== 'spots') setTab('spots');   // 右栏不在地点页时，自动切过去再定位
   drawOverlay();
-  closePicker();
+  renderFoot();
   highlightSpotRow(c.spot.row);
 });
 
 cv.addEventListener('mousemove', ev => {
   if (!T || !T.ok) return;
+  if (DRAG && DRAG.moved) { showMapTip(ev, null); return; }
   const [x, y] = evPos(ev);
   const c = nearestCircle(x, y);
+  showMapTip(ev, c);
   if (c !== HOVER) {
     HOVER = c;
-    cv.style.cursor = c ? 'pointer' : 'crosshair';
+    syncCursor();
     drawOverlay();
     renderFoot();
   }
 });
 
 cv.addEventListener('mouseleave', () => {
+  showMapTip(null, null);
   if (HOVER) { HOVER = null; drawOverlay(); renderFoot(); }
-  cv.style.cursor = 'crosshair';          // 移开后把鼠标形状也恢复掉
+  syncCursor();                       // 移开后把鼠标形状也恢复掉
 });
 
 cv.addEventListener('dblclick', ev => {
-  if (!T || !T.ok || T.selPid == null) return;
+  if (!T || !T.ok) return;
+  if (performance.now() < SUPPRESS_CLICK_UNTIL) return;
   const [x, y] = evPos(ev);
   const c = nearestCircle(x, y);
-  if (c && c.kind === 'spot') openTilePicker(c.spot.row, c.spot.attachId, T.selPid);
+  if (c && c.kind === 'spot') {
+    if (T.selPid != null) openTilePicker(c.spot.row, c.spot.attachId, T.selPid);
+    return;
+  }
+  if (VIEW.zoom > 1.0001) resetView();   // 双击空白 = 回到全图
 });
 
 function highlightSpotRow(row) {
@@ -482,10 +670,18 @@ function highlightSpotRow(row) {
    底部建筑候选条
    ============================================================ */
 function closePicker() {
-  PICK = null;
   const box = $('picker');
+  PICK = null;
   box.hidden = true;
   box.innerHTML = '';
+  // 候选条是浮层，收起后地图的位置和大小都不变，不用重算
+}
+
+/** 候选条浮在地图区底部：底边要停在底部提示条上面（提示条换行变高时也别被盖住） */
+function syncPickerBottom() {
+  const box = $('picker'), foot = $('foot');
+  if (!box || box.hidden || !foot) return;
+  box.style.bottom = (foot.offsetHeight + 8) + 'px';
 }
 
 function evAllowedTile(attachId) {
@@ -546,6 +742,7 @@ function renderPicker() {
   const box = $('picker');
   if (!PICK) { box.hidden = true; return; }
   box.hidden = false;
+  syncPickerBottom();
   const cells = PICK.tiles.map((t, i) => (
     `<button type="button" class="pk" data-i="${i}" title="${esc(t.label)}">`
     + (t.icon ? `<img src="/pin/${t.icon}.png" alt="">` : `<span class="noicon">${t.tile}</span>`)
@@ -555,7 +752,7 @@ function renderPicker() {
     + `<span class="pk-n">${esc(t.label)}</span></button>`
   )).join('');
   box.innerHTML = '<div class="pk-row"><span class="pk-head">' + esc(PICK.title)
-    + '</span><button type="button" class="iconbtn" id="pkX" title="关闭">✕</button></div>'
+    + '</span><button type="button" class="iconbtn" id="pkX" title="关闭（Esc）">✕</button></div>'
     + '<div class="pk-cells">' + (cells || '<span class="muted">这个位置没有候选建筑</span>') + '</div>';
 }
 
@@ -646,7 +843,7 @@ function renderFoot() {
     if (v) { f.textContent = '已选：' + spotDesc(v); return; }
   }
   if (T.selPid == null) { f.textContent = '在左栏点一个 set，再在右栏「种子」列表里点一个 pid。'; return; }
-  f.textContent = '点圈 = 定位到右栏那一行 · 双击圈 = 换建筑 · 悬停 = 高亮并显示地点名';
+  f.textContent = '点圈 = 定位到右栏那一行 · 双击圈 = 换建筑 · 滚轮缩放 · 放大后拖动平移 · 双击空白复位 · 1-4 切页签';
 }
 
 function renderTree() {
@@ -726,8 +923,8 @@ function syncPicker() {
   if (PICK.kind === 'event' && T.selPid == null) closePicker();
 }
 
-/** 所有写操作都走这里：失败有 toast，成功刷新整棵状态树。 */
-async function applyOp(op, args, okMsg) {
+/** 所有写操作都走这里：失败有 toast，成功刷新整棵状态树。silent = 成功时不弹提示（由调用方自己给带「撤销」的提示）。 */
+async function applyOp(op, args, okMsg, silent) {
   const r = await api('/api3/apply', { op, args });
   if (!r || r.ok !== true) {
     toast((r && r.error) || '执行失败', 'err');
@@ -738,8 +935,38 @@ async function applyOp(op, args, okMsg) {
   (r.warnings || []).forEach(w => toast(w, 'warn'));
   renderAll();
   const chg = Object.entries(r.changes || {}).map(([k, v]) => `${k}:${v}`).join(' ');
-  toast(okMsg || ('完成' + (chg ? `（${chg} 行）` : '')), 'ok');
+  if (!silent) toast(okMsg || ('完成' + (chg ? `（${chg} 行）` : '')), 'ok');
   return r;
+}
+
+/** 可撤销的快删：直接执行，不再弹确认框，成功后给一个「撤销」按钮（省掉「预演 → 确认」两步）。 */
+async function quickRemove(op, args, label) {
+  return guard(null, async () => {
+    const r = await applyOp(op, args, '', true);
+    if (!r || !r.ok) return r;
+    const hist = (T && T.history) || [];
+    const n = hist.length ? hist[hist.length - 1].n : null;
+    const done = `已删除${label || ''}`;
+    if (n == null) { toast(done, 'ok'); return r; }
+    toast(done, 'ok', { label: '撤销', onClick: () => undoIfStep(n) });
+    return r;
+  });
+}
+
+/** 撤销指定的那一步（删错了点 toast 里的「撤销」时用）。 */
+async function undoIfStep(n) {
+  const hist = (T && T.history) || [];
+  if (!hist.length) return;
+  if (hist[hist.length - 1].n === n) { await undo(); return; }
+  const r = await api('/api3/rollback', { n });
+  if (!r || r.ok !== true) {
+    toast((r && r.error) || '撤销失败', 'err');
+    if (r && r.tree) { T = r.tree; renderAll(); }
+    return;
+  }
+  T = r.tree || r; SEL = null; HOVER = null; PREVIEW = null; closePicker(); closeAllDrops();
+  renderAll();
+  toast(`已撤销第 ${n} 步`, 'ok');
 }
 
 function planHtml(plan) {
@@ -794,6 +1021,27 @@ function rareOptions(cur) {
   return list.join('');
 }
 
+/** set 设置折叠条：折叠后这一条自己显示 set 摘要，展开时只当标题。 */
+function setSummary(s) {
+  const parts = [`set ${s.sid}`];
+  if (s.name) parts.push(`「${s.name}」`);
+  if (s.bossName) parts.push(s.bossName);
+  if (s.rareName) parts.push(s.rareName);
+  parts.push(`${s.count}/${s.declared}`);
+  return parts.join(' · ');
+}
+function syncSetBar() {
+  const bar = $('setBar'), rs = $('rSet');
+  if (!bar || !rs) return;
+  bar.hidden = rs.hidden;                 // 没选 set 时整块都不显示
+  rs.classList.toggle('is-col', !!LAYOUT.setcol);
+  const btn = $('setBarBtn');
+  btn.textContent = LAYOUT.setcol ? '▸' : '▾';
+  btn.title = LAYOUT.setcol ? '展开 set 设置' : '折叠 set 设置';
+  const s = (T && T.ok) ? curSet() : null;
+  $('setBarTtl').textContent = s ? (LAYOUT.setcol ? setSummary(s) : 'set 设置') : '';
+}
+
 function renderSetHead(s) {
   const rng = s.range ? `${s.range[0]} ~ ${s.range[1]}` : '（空）';
   $('setHead').innerHTML =
@@ -834,12 +1082,15 @@ function renderSeeds(s) {
 }
 
 function renderActions() {
+  const hasPid = !!(T && T.ok && T.selPid != null);
   $('setActions').innerHTML =
     '<button id="btnInsert" class="btn sm" type="button" title="克隆一个已有种子，接在 set 末尾">插入种子</button>'
     + '<button id="btnRand1" class="btn sm" type="button" title="按随机表给这个 set 随机生成一张">随机生成一个</button>'
     + '<button id="btnBatch" class="btn sm" type="button" title="一次生成多张，有进度">批量随机…</button>'
     + '<button id="btnRandomTable" class="btn sm" type="button" title="配置随机池：点位 / 建筑 / 夜王 / 缩圈">随机表</button>'
     + '<button id="btnRecalc" class="btn sm" type="button" title="按当前种子重算这个 set 的池子">重算池子</button>'
+    + `<button id="btnDelPid" class="btn sm danger" type="button"${hasPid ? '' : ' disabled'}`
+    + ` title="${hasPid ? `删掉当前选中的种子 ${T.selPid}` : '先在上面的种子列表里点一个种子'}">删这个种子</button>`
     + '<button id="btnDelSet" class="btn sm danger" type="button">删整个 set</button>';
 }
 
@@ -849,35 +1100,42 @@ function renderTabs() {
   if (!info) { box.hidden = true; box.innerHTML = ''; return; }
   box.hidden = false;
   const pa = info.playarea || {};
+  const nBoss = (pa.bossId1 ? 1 : 0) + (pa.bossId2 ? 1 : 0);
+  const nExtra = (pa.extraBossId1 > 0 ? 1 : 0) + (pa.extraBossId2 > 0 ? 1 : 0);
   const counts = {
     spots: (info.spots || []).length,
     area: ((pa.playArea1 ? 1 : 0) + (pa.playArea2 ? 1 : 0)) + '/2',
-    night: ((pa.bossId1 ? 1 : 0) + (pa.bossId2 ? 1 : 0)) + '/2 · 额外' + ((pa.extraBossId1 > 0 ? 1 : 0) + (pa.extraBossId2 > 0 ? 1 : 0)) + '/2',
+    night: nBoss + '/2+' + nExtra + '/2',
     flags: (info.flags || []).length,
   };
   const labels = { spots: '地点', area: '缩圈', night: '夜王', flags: 'Flag' };
+  const tips = {
+    spots: '地点（快捷键 1）',
+    area: '缩圈（快捷键 2）',
+    night: `夜王（快捷键 3）：已设 ${nBoss}/2 · 额外 ${nExtra}/2`,
+    flags: 'Flag（快捷键 4）',
+  };
   box.innerHTML = Object.keys(labels).map(k => (
-    `<button type="button" class="tab${k === TAB ? ' on' : ''}" data-tab="${k}">${labels[k]}`
+    `<button type="button" class="tab${k === TAB ? ' on' : ''}" data-tab="${k}" title="${tips[k]}">${labels[k]}`
     + `<span class="cnt">${counts[k]}</span></button>`
   )).join('')
     + '<span class="tabx">'
-    + '<button type="button" class="btn sm danger" id="btnDelPid" title="删掉当前选中的这个种子（pid）">删种子</button>'
     + '<button type="button" class="iconbtn" id="btnUnsel" title="取消选中这个 pid">✕</button>'
     + '</span>';
 }
 
 function tabSpots(info) {
   const views = info.spotView || [];
-  if (!views.length) return '<div class="empty sm">这个种子还没有地点。点地图上的小圈（建筑位）加一个。</div>';
+  if (!views.length) return '<div class="empty sm">这个种子里一个地点都没有，所以地图上没有圈可点。换一个 pid 试试。</div>';
   const rows = views.map(v => {
     const icon = v.icon ? `<img src="/pin/${v.icon}.png" alt="" loading="lazy">` : '';
     // 无属性也显示图标：名称表同款兜底图
     const attrIc = v.attrIcon || 'none_attr';
     const attr = `<img class="attrmini" src="/pin/${attrIc}.png" alt="" title="${esc(v.attrName || '无属性')}">`
       + (v.attrName ? `<span title="${esc(v.attrName)}">${esc(v.attrName)}</span>` : '');
-    const w = v.world ? `${Math.round(v.world[0])}, ${Math.round(v.world[1])}` : '';
     const grp = grpOf(v.attachId);
-    const grpTxt = grp ? ` <span class="grp" title="成组点：换建筑会连带同组地点">组:${esc(grp.name)}</span>` : '';
+    const grpTxt = grp ? `<span class="grp" title="成组点「${esc(grp.name)}」：换建筑会连带同组地点">组</span>` : '';
+    const tname = v.tileName || v.realName || '';
     const on = SEL && SEL.kind === 'spot' && SEL.row === v.row;
     const vs = v.variants || [];
     const cur = int(v.variationId);
@@ -889,17 +1147,16 @@ function tabSpots(info) {
     if (!vopts) vopts = `<option value="${cur}">${cur}</option>`;
     return `<tr data-row="${v.row}" class="${on ? 'on' : ''}">`
       + `<td class="ic">${icon}</td>`
-      + `<td class="tile"><button type="button" class="link" data-tile="${v.row}" data-attach="${v.attachId}"`
-      + ` title="点这里换建筑（attach ${v.attachId}）">${v.tile} · ${esc(v.tileName || v.realName || '')}</button>${grpTxt}</td>`
+      + `<td class="tile"><div class="tilein"><button type="button" class="link" data-tile="${v.row}" data-attach="${v.attachId}"`
+      + ` title="${v.tile} · ${esc(tname)}（attach ${v.attachId}）· 点这里换建筑">${v.tile} · ${esc(tname)}</button>${grpTxt}</div></td>`
       + `<td class="attr">${attr}</td>`
       + `<td><select class="sel sm" data-var="${v.row}" title="这个地点的属性变体（名称表里改过名的会显示自定义名）">${vopts}</select></td>`
-      + `<td class="w mono">${w}</td>`
       + `<td class="w"><button type="button" class="iconbtn danger" data-del="${v.row}" title="删掉这个地点">✕</button></td>`
       + '</tr>';
   }).join('');
   return '<div class="tblwrap"><table class="tbl spots"><thead><tr><th></th><th>建筑（点开换）</th><th>属性</th>'
-    + '<th>变体</th><th>世界坐标</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
-    + '<div class="hint">变体下拉选完立即生效；点建筑名或双击地图上的大圈都能换建筑。</div>';
+    + '<th>变体</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+    + '<div class="hint">变体下拉选完立即生效；点建筑名或双击地图上的大圈都能换建筑。名称被省略时把鼠标停在名字上能看全。</div>';
 }
 
 function areaDropdown(key, cur, label) {
@@ -939,19 +1196,20 @@ function tabNight(info) {
       + `${b.id}${b.name ? ' · ' + esc(b.name) : ''} · mod ${b.modifier}</option>`
     )).join('');
     const none = extra
-      ? `<option value=""${!bid || bid < 0 ? ' selected' : ''}>（无额外 BOSS）</option>` : '';
+      ? `<option value="" data-none="1"${!bid || bid < 0 ? ' selected' : ''}>（无额外 BOSS）</option>` : '';
     const label = (n === 1 ? '夜1' : '夜2') + (extra ? ' 额外' : '');
     return '<div class="nslot">'
       + `<div class="frow"><label>${label}</label><select class="sel sm" data-nsel="${key}">`
       + `<option value="">（自己填）</option>${none}${opts}</select>`
-      + `<button type="button" class="btn sm" data-applynight="${key}">应用</button></div>`
+      + `<button type="button" class="btn sm" data-applynight="${key}" title="把下面两个框里的值写进去（改完数字点它）">应用</button></div>`
       + `<div class="frow"><label>bossId</label><input class="inp num sm" type="number" data-nboss="${key}" value="${bid > 0 ? int(bid) : ''}">`
       + '<label style="flex:0 0 auto">modifier</label>'
       + `<input class="inp num sm" type="number" data-nmod="${key}" value="${mod > 0 ? int(mod) : ''}"></div>`
       + '</div>';
   };
   return '<div class="form">' + slot(1, false) + slot(1, true) + slot(2, false) + slot(2, true)
-    + '<div class="hint">选下拉会自动带出 modifier；额外 BOSS 留空 = -1（这一夜只打一只）。「应用」只写 LotResultPlayAreaParam。</div></div>';
+    + '<div class="hint">下拉选一个 BOSS 就直接生效（自动带出 modifier）；额外 BOSS 选「无额外 BOSS」= -1。'
+    + '下拉没有的、或要改 modifier，就自己填数字再点「应用」。「应用」只写 LotResultPlayAreaParam。</div></div>';
 }
 
 function flagLevelBadge(level) {
@@ -1111,11 +1369,13 @@ function renderRight() {
   const s = ok ? curSet() : null;
   $('rSet').hidden = !s;
   $('rSeeds').hidden = !s;
+  syncSetBar();
   $('rEmpty').hidden = !!s;
   if (!s) {
     $('rEmpty').textContent = ok ? '在左栏点一个 set' : '先打开 bin';
     $('rTabs').hidden = true;
     $('rTabs').innerHTML = '';
+    syncVSplitter();
     $('rBody').innerHTML = ok
       ? '<div class="empty sm">在左栏点一个 set，再在「种子」列表里点一个 pid。</div>'
       : '<div class="empty sm">打开 bin 后，在这里编辑 set 与种子。</div>';
@@ -1128,6 +1388,13 @@ function renderRight() {
   renderActions();
   renderTabs();
   renderTabBody();
+  syncVSplitter();
+}
+
+/** 右栏内部那条上下分隔条：只在种子区出现时才显示 */
+function syncVSplitter() {
+  const sv = $('spV'), rs = $('rSeeds');
+  if (sv && rs) sv.hidden = rs.hidden;
 }
 
 /* ---------- 右栏事件（全部委托，容器不重建） ---------- */
@@ -1175,6 +1442,7 @@ $('setActions').addEventListener('click', ev => {
   else if (id === 'btnBatch') openBatch(s);
   else if (id === 'btnRandomTable') openRandomTable();
   else if (id === 'btnRecalc') guard(b, () => planThenApply('recompute_pools', { sid: s.sid }, `重算池子 → set ${s.sid}`, '确认重算'));
+  else if (id === 'btnDelPid') { if (T.selPid != null) askDeletePid(T.selPid); }
   else if (id === 'btnDelSet') {
     confirmModal({
       title: `删掉 set ${s.sid}？`,
@@ -1189,18 +1457,22 @@ $('setActions').addEventListener('click', ev => {
   }
 });
 
-$('rTabs').addEventListener('click', ev => {
-  if (ev.target.closest('#btnDelPid')) { askDeletePid(T.selPid); return; }
-  if (ev.target.closest('#btnUnsel')) { selectPid(null); return; }
-  const tab = ev.target.closest('.tab[data-tab]');
+function setTab(tab) {
   if (!tab) return;
-  TAB = tab.dataset.tab;
+  TAB = tab;
   PREVIEW = null;
   closeAllDrops();
   renderTabs();
   renderTabBody();
   $('rBody').scrollTop = 0;
   drawOverlay();
+}
+
+$('rTabs').addEventListener('click', ev => {
+  if (ev.target.closest('#btnUnsel')) { selectPid(null); return; }
+  const tab = ev.target.closest('.tab[data-tab]');
+  if (!tab) return;
+  setTab(tab.dataset.tab);
 });
 
 function commitVar(inp) {
@@ -1222,13 +1494,20 @@ function applyArea(key, id) {
     `已设 ${key === 'pa1' ? '1' : '2'} 缩 → ${areaText(id)}`));
 }
 
+/** 按当前下拉 + 两个输入框的值写进去（点「应用」或回车时用）。 */
 function applyNight(key) {
+  if (!T || T.selPid == null) return;
+  const bid = int(q(`[data-nboss="${key}"]`, $('rBody')).value);
+  const mod = int(q(`[data-nmod="${key}"]`, $('rBody')).value);
+  applyNightFields(key, bid, mod);
+}
+
+/** 直接给 bossId / modifier（从下拉里选完就生效，不用再点「应用」）。 */
+function applyNightFields(key, bid, mod) {
   if (!T || T.selPid == null) return;
   const extra = key[0] === 'e';
   const n = int(key.slice(1));
   const pre = extra ? 'extraBoss' : 'boss';
-  const bid = int(q(`[data-nboss="${key}"]`, $('rBody')).value);
-  const mod = int(q(`[data-nmod="${key}"]`, $('rBody')).value);
   if (!bid) {
     if (!extra) { toast('bossId 不能为空', 'warn'); return; }
     // 额外 BOSS 留空 = 取消（-1 / 0）
@@ -1249,18 +1528,8 @@ $('rBody').addEventListener('click', ev => {
   if (del) { askDeleteSpot(T.selPid, int(del.dataset.del)); return; }
   const fdel = t.closest('[data-flagdel]');
   if (fdel) {
-    const row = int(fdel.dataset.flagdel);
-    confirmModal({
-      title: `删掉 flag 行 ${row}？`,
-      text: '删之前会先预演一遍，确认后才真正删除；删完可以用「撤销一步」回来。',
-      okLabel: '预演并删除', danger: true,
-      onOk: async () => {
-        closeModal();
-        await showPlanStep('flag_remove', { pid: T.selPid, row },
-          { title: `删除 flag 行 ${row} · 预演`, okLabel: '确认删除', danger: true });
-        return false;
-      },
-    });
+    // 单行 flag 直接删 + toast 给「撤销」；整批清空之类仍然走预演确认
+    quickRemove('flag_remove', { pid: T.selPid, row: int(fdel.dataset.flagdel) }, ` flag 行 ${fdel.dataset.flagdel}`);
     return;
   }
   if (t.closest('#btnFlagAdd')) { addFlagRow(); return; }
@@ -1281,9 +1550,11 @@ $('rBody').addEventListener('click', ev => {
   if (ai) { applyArea(ai.dataset.pa, int(ai.dataset.id)); return; }
   const tr = t.closest('tr[data-row]');
   if (tr && !t.closest('input,button,select')) {
-    SEL = { kind: 'spot', row: int(tr.dataset.row) };
+    const row = int(tr.dataset.row);
+    SEL = { kind: 'spot', row };
     document.querySelectorAll('#rBody tr[data-row]').forEach(x => x.classList.toggle('on', x === tr));
-    drawOverlay();
+    focusCircle(row);          // 地图放大着时，顺手把这个圈移到视野中央（没放大就只是重画）
+    renderFoot();
   }
 });
 
@@ -1300,6 +1571,8 @@ $('rBody').addEventListener('change', ev => {
     const bid = int(t.value);
     q(`[data-nboss="${key}"]`, $('rBody')).value = bid > 0 ? bid : '';
     q(`[data-nmod="${key}"]`, $('rBody')).value = (bid > 0 && opt && opt.dataset.mod != null) ? int(opt.dataset.mod) : '';
+    // 选中一个真 BOSS（或「无额外 BOSS」）就直接生效，省掉再点一次「应用」
+    if (bid > 0 || (opt && opt.dataset.none)) applyNightFields(key, bid > 0 ? bid : 0, bid > 0 ? int(opt.dataset.mod) : 0);
     return;
   }
   if (t.dataset && t.dataset.var) commitVar(t);
@@ -1362,20 +1635,12 @@ function askDeletePid(pid) {
   });
 }
 
+/** 删地点：直接删，错了点 toast 里的「撤销」。整张地图 / 整个 pid 的删除仍然走预演确认。 */
 function askDeleteSpot(pid, row) {
   if (pid == null || row == null || Number.isNaN(row)) return;
   const v = (((T && T.pidInfo) || {}).spotView || []).find(x => int(x.row) === row);
   const label = v ? (v.name || v.tileName || v.realName || ('tile ' + v.tile)) : ('row ' + row);
-  confirmModal({
-    title: '删除地点',
-    text: `把「${label}」从 pid ${pid} 里删掉？执行后可以用左下角「撤销一步」回来。`,
-    okLabel: '预演并删除', danger: true,
-    onOk: async () => {
-      closeModal();
-      await showPlanStep('spot_remove', { pid, row }, { title: '删除地点 · 预演', okLabel: '确认删除', danger: true });
-      return false;
-    },
-  });
+  quickRemove('spot_remove', { pid, row }, `「${label}」`);
 }
 
 let NS_KEEP = null;
@@ -2707,13 +2972,279 @@ $('pidFilter').addEventListener('input', ev => {
 });
 $('modalX').addEventListener('click', closeModal);
 $('modalMask').addEventListener('click', ev => { if (ev.target === $('modalMask')) closeModal(); });
+/* ---------- 键盘 ---------- */
+const TAB_ORDER = ['spots', 'area', 'night', 'flags'];
+
+function isTyping(el) {
+  if (!el || !el.tagName) return false;
+  const tag = el.tagName;
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (tag !== 'INPUT') return !!el.isContentEditable;
+  return !['checkbox', 'radio', 'button', 'range'].includes(el.type);
+}
+
+/** ↑↓ 在种子列表里换 pid（按当前筛选后的顺序） */
+function stepSeed(dir) {
+  const s = curSet();
+  if (!s || !T || !T.ok || T.selPid == null) return;
+  const f = PID_FILTER.trim();
+  const rows = f ? s.patterns.filter(p => String(p.pid).includes(f)) : s.patterns;
+  const i = rows.findIndex(p => p.pid === T.selPid);
+  const nx = i < 0 ? rows[0] : rows[i + dir];
+  if (!nx) return;
+  selectPid(nx.pid);
+}
+
 document.addEventListener('keydown', ev => {
-  if (ev.key !== 'Escape') return;
-  if (!$('modalMask').hidden) { closeModal(); return; }
-  if (PICK) { closePicker(); return; }
-  closeAllDrops();
+  const modalOpen = !$('modalMask').hidden;
+
+  if (ev.key === 'Escape') {
+    if ($('calibLayer')) { closeCalib(); return; }
+    if (modalOpen) { closeModal(); return; }
+    if (PICK) { closePicker(); return; }
+    if (EV_PICK_MODE) {
+      EV_PICK_MODE = false; drawOverlay(); renderTabBody();
+      toast('已取消点选', 'ok');
+      return;
+    }
+    closeAllDrops();
+    return;
+  }
+
+  // 弹窗开着：只处理「回车 = 主按钮」，其它全局快捷键一律不抢
+  if (modalOpen) {
+    if (ev.key === 'Enter' && !ev.isComposing && !ev.ctrlKey && !ev.altKey && !ev.shiftKey) {
+      const t = ev.target;
+      if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'BUTTON' || t.tagName === 'SELECT'
+        || (t.tagName === 'INPUT' && t.type === 'checkbox'))) return;
+      const b = q('#modalFoot button.primary:not(:disabled), #modalFoot button.danger:not(:disabled)');
+      if (b) { ev.preventDefault(); b.click(); }
+    }
+    return;
+  }
+
+  const ctrl = ev.ctrlKey || ev.metaKey;
+  if (ctrl && !ev.altKey && (ev.key === 's' || ev.key === 'S')) {
+    ev.preventDefault();
+    if (T && T.ok) $('btnSave').click();
+    return;
+  }
+  if (ctrl && !ev.altKey && !ev.shiftKey && (ev.key === 'z' || ev.key === 'Z')) { ev.preventDefault(); undo(); return; }
+  if (ctrl || ev.altKey) return;
+  if (isTyping(ev.target)) return;
+
+  if (ev.key === '/') { ev.preventDefault(); const f = $('pidFilter'); if (f) f.focus(); return; }
+  if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+    if (!T || !T.ok || T.selPid == null) return;
+    ev.preventDefault();
+    stepSeed(ev.key === 'ArrowDown' ? 1 : -1);
+    return;
+  }
+  if (ev.key >= '1' && ev.key <= '4' && ev.key.length === 1) {
+    if (!T || !T.ok || T.selPid == null) return;
+    setTab(TAB_ORDER[int(ev.key) - 1]);
+    return;
+  }
+  if (ev.key === 'Delete' || ev.key === 'Backspace') {
+    if (!T || !T.ok || T.selPid == null || !SEL || SEL.kind !== 'spot') return;
+    ev.preventDefault();
+    askDeleteSpot(T.selPid, SEL.row);   // 直接删，toast 里有「撤销」
+  }
 });
-window.addEventListener('resize', () => { fit(); });
+
+/* ---------- 地图缩放条 ---------- */
+['zmIn', 'zmOut', 'zmReset'].forEach(id => {
+  const el = $(id);
+  if (!el) return;
+  el.addEventListener('click', () => {
+    if (id === 'zmIn') zoomBy(1.25);
+    else if (id === 'zmOut') zoomBy(0.8);
+    else resetView();
+  });
+});
+
+/* ---------- 侧栏布局：可拖宽 / 可折叠（宽度与折叠状态记在 localStorage） ---------- */
+const LAYOUT_KEY = 'nr.layout.v1';
+const LAYOUT_DEF = { left: 300, right: 360, leftMin: 200, leftMax: 560, rightMin: 340, rightMax: 680, mapMin: 320, seedsMin: 60, seedsMax: 560, bodyMin: 150 };
+const LAYOUT = { left: LAYOUT_DEF.left, right: LAYOUT_DEF.right, lcol: false, rcol: false, seedsH: null, scol: false, setcol: false };
+try {
+  const s = JSON.parse(localStorage.getItem(LAYOUT_KEY) || 'null');
+  if (s && typeof s === 'object') {
+    LAYOUT.left = clamp(int(s.left) || LAYOUT_DEF.left, LAYOUT_DEF.leftMin, LAYOUT_DEF.leftMax);
+    LAYOUT.right = clamp(int(s.right) || LAYOUT_DEF.right, LAYOUT_DEF.rightMin, LAYOUT_DEF.rightMax);
+    LAYOUT.lcol = !!s.lcol; LAYOUT.rcol = !!s.rcol;
+    // 种子列表高度：老版本存的布局里没有这一项，按「自动」处理
+    LAYOUT.seedsH = s.seedsH == null ? null : clamp(int(s.seedsH), LAYOUT_DEF.seedsMin, LAYOUT_DEF.seedsMax);
+    LAYOUT.scol = !!s.scol;
+    LAYOUT.setcol = !!s.setcol;
+  }
+} catch (e) { /* 本地存储读不了就用默认宽度 */ }
+
+function saveLayout() {
+  try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(LAYOUT)); } catch (e) { /* 写不了就算了 */ }
+}
+
+/** 拖动时一帧最多重排一次地图 */
+let FIT_PENDING = false;
+function fitSoon() {
+  if (FIT_PENDING) return;
+  FIT_PENDING = true;
+  requestAnimationFrame(() => { FIT_PENDING = false; fit(); });
+}
+
+function applyLayout() {
+  const l = $('left'), r = $('right');
+  if (!l || !r) return;
+  l.hidden = LAYOUT.lcol; r.hidden = LAYOUT.rcol;
+  l.style.width = LAYOUT.left + 'px';
+  r.style.width = LAYOUT.right + 'px';
+  $('spL').classList.toggle('collapsed', LAYOUT.lcol);
+  $('spR').classList.toggle('collapsed', LAYOUT.rcol);
+  const bl = $('spLBtn'), br = $('spRBtn');
+  bl.textContent = LAYOUT.lcol ? '›' : '‹';
+  br.textContent = LAYOUT.rcol ? '‹' : '›';
+  bl.title = LAYOUT.lcol ? '展开左栏' : '折叠左栏（地图更大）';
+  br.title = LAYOUT.rcol ? '展开右栏' : '折叠右栏（地图更大）';
+  // 右栏内部：种子列表高度与折叠
+  const rs = $('rSeeds'), sl = $('seedList'), sv = $('spV');
+  if (rs && sl && sv) {
+    rs.classList.toggle('is-col', LAYOUT.scol);
+    if (LAYOUT.seedsH != null) {
+      sl.style.height = LAYOUT.seedsH + 'px';
+      sl.style.minHeight = LAYOUT_DEF.seedsMin + 'px';
+      sl.style.maxHeight = 'none';
+    } else {
+      sl.style.height = ''; sl.style.minHeight = ''; sl.style.maxHeight = '';
+    }
+    sv.classList.toggle('collapsed', LAYOUT.scol);
+    const bv = $('spVBtn');
+    bv.textContent = LAYOUT.scol ? '▴' : '▾';
+    bv.title = LAYOUT.scol ? '展开种子列表' : '折叠种子列表（下面的表格更大）';
+    sv.hidden = rs.hidden;
+  }
+  syncSetBar();
+  fitSoon();
+}
+
+function bindSplitter(spId, btnId, side) {
+  const sp = $(spId), btn = $(btnId);
+  if (!sp || !btn) return;
+  const isL = side === 'left';
+  const colKey = isL ? 'lcol' : 'rcol';
+  const def = isL ? LAYOUT_DEF.left : LAYOUT_DEF.right;
+  const min = isL ? LAYOUT_DEF.leftMin : LAYOUT_DEF.rightMin;
+  const max = isL ? LAYOUT_DEF.leftMax : LAYOUT_DEF.rightMax;
+  let drag = null;
+  sp.addEventListener('pointerdown', ev => {
+    if (ev.button !== 0 || ev.target.closest('.spbtn')) return;
+    drag = { x0: ev.clientX, w0: LAYOUT[side], moved: false, id: ev.pointerId };
+    try { sp.setPointerCapture(ev.pointerId); } catch (e) { /* 抓不住也照样能拖 */ }
+    sp.classList.add('drag');
+    document.body.style.cursor = 'col-resize';
+    ev.preventDefault();
+  });
+  sp.addEventListener('pointermove', ev => {
+    if (!drag) return;
+    const dx = ev.clientX - drag.x0;
+    if (!drag.moved && Math.abs(dx) < 3) return;      // 没动就不算拖，避免误触
+    drag.moved = true;
+    const mw = $('main').getBoundingClientRect().width;
+    const other = isL ? (LAYOUT.rcol ? 0 : LAYOUT.right) : (LAYOUT.lcol ? 0 : LAYOUT.left);
+    // 给地图留至少 mapMin 像素：两侧再宽也不能把地图挤没（分隔条各 5px）
+    const cap = Math.max(min, Math.min(max, Math.floor(mw - other - LAYOUT_DEF.mapMin - 10)));
+    const w = clamp(isL ? drag.w0 + dx : drag.w0 - dx, min, cap);
+    if (w === LAYOUT[side]) return;
+    LAYOUT[side] = w;
+    applyLayout();
+  });
+  const end = ev => {
+    if (!drag) return;
+    const moved = drag.moved;
+    drag = null;
+    sp.classList.remove('drag');
+    document.body.style.cursor = '';
+    try { sp.releasePointerCapture(ev.pointerId); } catch (e) { /* 已经松手了 */ }
+    if (moved) saveLayout();
+  };
+  sp.addEventListener('pointerup', end);
+  sp.addEventListener('pointercancel', end);
+  sp.addEventListener('dblclick', ev => {
+    if (ev.target.closest('.spbtn')) return;
+    LAYOUT[side] = def; LAYOUT[colKey] = false;
+    applyLayout(); saveLayout();
+  });
+  btn.addEventListener('click', ev => {
+    ev.stopPropagation();
+    LAYOUT[colKey] = !LAYOUT[colKey];
+    applyLayout(); saveLayout();
+  });
+}
+bindSplitter('spL', 'spLBtn', 'left');
+bindSplitter('spR', 'spRBtn', 'right');
+
+/** 右栏内部：拖动改种子列表高度 · 双击复位 · 箭头折叠种子区 */
+function bindVSplitter() {
+  const sp = $('spV'), btn = $('spVBtn');
+  if (!sp || !btn) return;
+  let drag = null;
+  sp.addEventListener('pointerdown', ev => {
+    if (ev.button !== 0 || ev.target.closest('.spbtn')) return;
+    const sl = $('seedList');
+    drag = { y0: ev.clientY, h0: sl ? sl.offsetHeight : 0, moved: false };
+    try { sp.setPointerCapture(ev.pointerId); } catch (e) { /* 抓不住也照样能拖 */ }
+    sp.classList.add('drag');
+    document.body.style.cursor = 'row-resize';
+    ev.preventDefault();
+  });
+  sp.addEventListener('pointermove', ev => {
+    if (!drag) return;
+    const dy = ev.clientY - drag.y0;
+    if (!drag.moved && Math.abs(dy) < 3) return;      // 没动就不算拖，避免误触
+    drag.moved = true;
+    const right = $('right'), rs = $('rSeeds'), sl = $('seedList');
+    const head = rs.querySelector('.sec-h');
+    // 右栏里除种子列表外始终占位的东西：set 折叠条、set 头、种子区表头与按钮、分隔条、页签栏
+    const fixed = $('setBar').offsetHeight + $('rSet').offsetHeight + (head ? head.offsetHeight : 0)
+      + $('setActions').offsetHeight + sp.offsetHeight + $('rTabs').offsetHeight;
+    // 给下面的表格留至少 bodyMin 像素：种子列表再高也不能把表格挤没
+    const cap = Math.max(LAYOUT_DEF.seedsMin, Math.min(LAYOUT_DEF.seedsMax,
+      Math.floor(right.clientHeight - fixed - LAYOUT_DEF.bodyMin - 8)));
+    const h = clamp(Math.round(drag.h0 + dy), LAYOUT_DEF.seedsMin, cap);
+    if (h === LAYOUT.seedsH && !LAYOUT.scol) return;
+    LAYOUT.scol = false;      // 折叠着拖：顺手展开
+    LAYOUT.seedsH = h;
+    applyLayout();
+  });
+  const end = ev => {
+    if (!drag) return;
+    const moved = drag.moved;
+    drag = null;
+    sp.classList.remove('drag');
+    document.body.style.cursor = '';
+    try { sp.releasePointerCapture(ev.pointerId); } catch (e) { /* 已经松手了 */ }
+    if (moved) saveLayout();
+  };
+  sp.addEventListener('pointerup', end);
+  sp.addEventListener('pointercancel', end);
+  sp.addEventListener('dblclick', ev => {
+    if (ev.target.closest('.spbtn')) return;
+    LAYOUT.seedsH = null; LAYOUT.scol = false;
+    applyLayout(); saveLayout();
+  });
+  btn.addEventListener('click', ev => {
+    ev.stopPropagation();
+    LAYOUT.scol = !LAYOUT.scol;
+    applyLayout(); saveLayout();
+  });
+}
+bindVSplitter();
+$('setBar').addEventListener('click', () => {
+  LAYOUT.setcol = !LAYOUT.setcol;
+  applyLayout(); saveLayout();
+});
+applyLayout();
+
+window.addEventListener('resize', () => { fit(); syncPickerBottom(); });
 
 (async function boot() {
   fit();
