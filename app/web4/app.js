@@ -1825,7 +1825,12 @@ function adoptTree(t) {
 
 async function openBin() {
   const inp = $('binPath');
-  const path = inp.value.trim();
+  let path = inp.value.trim();
+  // 没填路径：先自动识别游戏目录里的 regulation.bin（Steam），识别不到再弹系统对话框
+  if (!path) {
+    path = await detectBinPath();
+    if (path) inp.value = path;
+  }
   if (!path) { pickBinPath(); return; }
   await guard($('btnOpen'), async () => {
     const r = await api('/api3/open', { path });
@@ -1845,41 +1850,41 @@ async function openBin() {
   });
 }
 
-/* ---------- 打开 bin 前的路径选择（桌面版弹系统对话框） ---------- */
+/** 自动识别游戏里的 regulation.bin；找不到返回空串。 */
+async function detectBinPath() {
+  try {
+    const r = await api('/api3/detect_bin');
+    return (r && r.ok && r.path) ? r.path : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+/* ---------- 打开 bin：没有路径时用系统文件对话框（桌面版） ---------- */
 function canPickPath() {
   return !!(window.pywebview && window.pywebview.api && window.pywebview.api.pick_path);
 }
 
-/** 没填路径 / 点了「选…」：桌面版弹「选文件 / 选文件夹」，浏览器模式退回手填。 */
+/** 弹系统「选 bin 文件」框；浏览器模式退回手填路径。 */
 function pickBinPath() {
   if (!canPickPath()) {
     const inp = $('binPath');
     inp.classList.add('bad'); inp.focus();
-    toast('浏览器模式不能弹系统选择框：请把 bin 路径（或它所在的文件夹）粘进输入框；桌面版才能点「选…」', 'warn');
+    toast('浏览器模式不能弹系统选择框：请把 bin 路径（或它所在的文件夹）粘进输入框；桌面版能直接选文件', 'warn');
     return;
   }
-  openModal({
-    title: '打开哪个 regulation.bin？',
-    body: '<div class="pickrow">'
-      + '<button type="button" class="btn" id="pickFileBtn">选择 bin 文件</button>'
-      + '<button type="button" class="btn" id="pickFolderBtn">选择文件夹</button>'
-      + '</div><p class="muted pickhint">选文件夹时优先用里面的 regulation.bin；如果不止一个 bin 会再让你挑。</p>',
-    foot: [{ label: '取消', onClick: closeModal }],
-  });
-  $('pickFileBtn').addEventListener('click', () => doPickBin('file'));
-  $('pickFolderBtn').addEventListener('click', () => doPickBin('folder'));
+  doPickBin();
 }
 
-async function doPickBin(kind) {
+async function doPickBin() {
   let p = '';
   try {
-    p = await window.pywebview.api.pick_path(kind);
+    p = await window.pywebview.api.pick_path('file');
   } catch (e) {
     toast('系统对话框没开起来：' + (e && e.message || e), 'err');
     return;
   }
   if (!p) return;                    // 用户取消，什么都不做
-  closeModal();
   $('binPath').value = p;
   openBin();
 }
@@ -2990,7 +2995,6 @@ $('modalBody').addEventListener('change', ev => {
    启动
    ============================================================ */
 $('btnOpen').addEventListener('click', openBin);
-$('btnBrowse').addEventListener('click', () => pickBinPath());
 $('binPath').addEventListener('keydown', ev => { if (ev.key === 'Enter') openBin(); });
 $('binPath').addEventListener('input', () => $('binPath').classList.remove('bad'));
 $('btnSave').addEventListener('click', () => {

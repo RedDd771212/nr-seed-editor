@@ -402,6 +402,65 @@ def _json(h, obj, code=200):
     h.wfile.write(body)
 
 
+def _detect_bin() -> str:
+    """自动识别游戏目录里的 regulation.bin（Steam 安装位置）。
+
+    先查注册表里的 Steam 路径，再顺着 libraryfolders.vdf 遍历各库；
+    每个库里优先 `Game\\moremap\\regulation.bin`，其次 `Game\\regulation.bin`。
+    找不到返回空串（前端再退回系统对话框/手填路径）。
+    """
+    roots: list[Path] = []
+    try:
+        import winreg
+        keys = (
+            (winreg.HKEY_CURRENT_USER, r'Software\Valve\Steam'),
+            (winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\WOW6432Node\Valve\Steam'),
+            (winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\Valve\Steam'),
+        )
+        for hive, key in keys:
+            try:
+                with winreg.OpenKey(hive, key) as k:
+                    for name in ('SteamPath', 'InstallPath'):
+                        try:
+                            val, _ = winreg.QueryValueEx(k, name)
+                        except OSError:
+                            continue
+                        p = Path(val)
+                        if p.is_dir():
+                            roots.append(p)
+            except OSError:
+                continue
+    except ImportError:            # 非 Windows（理论上不会跑）
+        pass
+
+    libs = list(roots)
+    for r in roots:
+        vdf = r / 'steamapps' / 'libraryfolders.vdf'
+        if not vdf.is_file():
+            continue
+        try:
+            text = vdf.read_text(encoding='utf-8', errors='replace')
+        except OSError:
+            continue
+        for m in re.finditer(r'"path"\s+"([^"]+)"', text):
+            p = Path(m.group(1).replace('\\\\', '\\'))
+            if p.is_dir():
+                libs.append(p)
+
+    seen: set[str] = set()
+    for lib in libs:
+        key = str(lib).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        game = lib / 'steamapps' / 'common' / 'ELDEN RING NIGHTREIGN' / 'Game'
+        for rel in ('moremap/regulation.bin', 'regulation.bin'):
+            p = game / rel
+            if p.is_file():
+                return str(p)
+    return ''
+
+
 def _file(h, path: Path, ctype: str):
     data = path.read_bytes()
     h.send_response(200)
@@ -1082,6 +1141,8 @@ class Handler(BaseHTTPRequestHandler):
             return _json(self, {'error': 'no pin'}, 404)
         if path == '/api3/version':
             return _json(self, {'ok': True, 'name': APP_NAME, 'version': VERSION})
+        if path == '/api3/detect_bin':
+            return _json(self, {'ok': True, 'path': _detect_bin()})
         if path == '/api3/tree':
             return _json(self, _tree())
         if path == '/api3/map.png':
